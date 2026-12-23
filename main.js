@@ -8,6 +8,8 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 app.setAppUserModelId('app.hwangscode.desktop');
 // 통화 상대 소리가 클릭 없이도 재생되도록
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// 화면공유: AV1 도 그래픽카드로 압축하고, 찍은 화면을 CPU 로 옮기지 않고 그래픽카드 안에서 바로 넘긴다
+app.commandLine.appendSwitch('enable-features', 'WebRtcAV1HWEncode,WebRtcAllowWgcUsingTexture');
 
 // 앱 화면은 hwangs://app/ 이라는 내부 주소로 연다 (파일로 바로 열면 소리 처리 기능이 막힌다)
 const PUB = path.join(__dirname, 'server', 'public');
@@ -42,22 +44,27 @@ function createWindow() {
   win.on('closed', () => { win = null; if (pip && !pip.isDestroyed()) pip.close(); });
 }
 
-/* ---------- 닫기(X)를 누르면 최소화할지 종료할지 묻는다 ---------- */
-let asking = false;
-async function askClose() {
-  if (asking) return;
-  asking = true;
+/* ---------- 닫기(X)를 누르면 최소화할지 종료할지 묻는다. 창은 화면(index.html 의 dQuit)이 그린다 ---------- */
+let asking = false, askTimer = null;
+function askClose() {
+  if (asking || askTimer) return;
+  showWin();
+  askTimer = setTimeout(askPlain, 1500); // 화면이 멈춰 대답이 없으면 윈도우 기본 창으로 묻는다
+  win.webContents.send('ask-close');
+}
+function closeAs(what) {
+  if (what === 'hide' && win) win.hide(); // 통화는 이어지고 작업 표시줄 아이콘으로 다시 연다
+  if (what === 'quit') app.quit();
+}
+async function askPlain() {
+  askTimer = null; asking = true;
   try {
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'question', title: '황스코드', message: '황스코드를 종료할까요?',
-      detail: '최소화: 통화를 유지한 채 작업 표시줄 오른쪽 아래에 숨깁니다.\n종료: 앱을 완전히 끕니다. 통화 중이면 끊깁니다.',
-      buttons: ['최소화', '종료', '취소'], defaultId: 0, cancelId: 2, noLink: true,
-    });
-    if (response === 0 && win) win.hide(); // 통화는 이어지고 작업 표시줄 아이콘으로 다시 연다
-    if (response === 1) app.quit();
+    const { response } = await dialog.showMessageBox(win, { type: 'question', title: '황스코드', message: '황스코드를 종료할까요?', buttons: ['최소화', '종료', '취소'], defaultId: 0, cancelId: 2, noLink: true });
+    closeAs(['hide', 'quit'][response]);
   } finally { asking = false; }
 }
-
+ipcMain.on('ask-shown', (e) => { if (fromApp(e)) { clearTimeout(askTimer); askTimer = null; } });
+ipcMain.on('close-as', (e, what) => { if (fromApp(e)) closeAs(what); });
 /* ---------- 말하는 사람 이름 표시 ---------- */
 let overAt = 'tl';
 function overBounds() {

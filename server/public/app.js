@@ -15,7 +15,7 @@ function toast(t, ms = 3500) {
 }
 
 /* ---------- 저장되는 설정 ---------- */
-const P = Object.assign({ secret: rid() + rid(), name: '', url: '', pass: '', mic: '', out: '', voice: 'basic', gate: 'auto', gateAt: 35, over: true, overAt: 'tl', key: 'Control+Shift+M', auto: true, cols: {}, vols: {}, svols: {}, read: {}, q: {} },
+const P = Object.assign({ secret: rid() + rid(), name: '', pic: '', url: '', pass: '', mic: '', out: '', voice: 'basic', gate: 'auto', gateAt: 35, over: true, overAt: 'tl', key: 'Control+Shift+M', auto: true, cols: {}, vols: {}, svols: {}, read: {}, q: {} },
   (() => { try { return JSON.parse(localStorage.hwangs || '{}'); } catch { return {}; } })());
 P.pip = Object.assign({ corner: 'tr', size: '480', fps: 60, op: 100, bounds: null }, P.pip);
 const save = () => { try { localStorage.hwangs = JSON.stringify(P); } catch {} };
@@ -40,7 +40,7 @@ const dbDo = (store, mode, fn) => new Promise((ok) => {
 const sid = rid();
 let ws = null, base = '', uid = '', token = '', ice = [], maxFile = 25 << 20, wantOnline = false, retry = 0, pingTimer;
 let users = [];
-const evs = new Map(), dels = new Set(), chans = new Map();
+const evs = new Map(), dels = new Set(), chans = new Map(), pics = new Map(); // pics: uid -> 프로필 사진 파일
 let curCh = 't-main', limit = 150;
 let vc = null, mute = false, deaf = false, mic = null;
 let share = null; // {id, stream, h, fps, codec, mult}
@@ -113,7 +113,7 @@ function onServer(m) {
         if (part.length && (i === extra.length || part.length >= 300 || size + len > 250000)) { send({ t: 'seed', list: part }); part = []; size = 0; }
         if (i < extra.length && !dels.has(extra[i].id)) { part.push(extra[i]); size += len; }
       }
-      sendVoice(); renderAll(true); break;
+      sendVoice(); syncPic().catch((e) => console.warn('프로필 사진', e)); renderAll(true); break;
     }
     case 'users':
       users = m.list; if (vc && !chans.has(vc)) leaveVoice();
@@ -149,6 +149,8 @@ function merge(list) {
   const ce = [...evs.values()].filter((e) => e.type === 'chan' || e.type === 'chandel').sort((a, b) => a.ts - b.ts);
   for (const e of ce) if (e.type === 'chan') chans.set(e.data.cid, { id: e.data.cid, kind: e.data.kind, name: e.data.name });
   for (const e of ce) if (e.type === 'chandel') chans.delete(e.data.cid);
+  pics.clear();
+  for (const e of [...evs.values()].filter((e) => e.type === 'pic').sort((a, b) => a.ts - b.ts)) pics.set(e.uid, e.data.file);
   if (!chans.has(curCh)) curCh = [...chans.values()].find((c) => c.kind === 'text')?.id;
   return keep;
 }
@@ -479,8 +481,9 @@ async function startShare() {
   let stream;
   try {
     if (desktop && !(await desktop.pick(picked, wantA))) throw new Error('선택한 창이 사라졌습니다');
+    // 윈도우 타이머가 15.6ms 단위라 fps 그대로 요청하면 절반만 찍힌다. 두 배로 요청하고 보낼 때 fps 로 맞춘다
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: fps, max: fps }, width: { max: Math.round(h * 16 / 9) }, height: { max: h } },
+      video: { frameRate: { ideal: fps * 2, max: fps * 2 }, width: { max: Math.round(h * 16 / 9) }, height: { max: h } },
       audio: wantA ? { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
       systemAudio: 'include',
     });
@@ -657,7 +660,63 @@ function colorOf(id) {
 }
 function avatar(id, name) {
   const n = el('span', { className: 'av', textContent: [...name][0] || '?', ariaHidden: 'true' });
-  n.style.background = colorOf(id); return n;
+  n.style.background = colorOf(id);
+  const src = id === uid ? P.pic : picUrl(id);
+  if (src) n.append(el('img', { src, alt: '' }));
+  return n;
+}
+const picSrc = new Map(), picBad = new Map();
+function picUrl(id) { // 받아 둔 사진 주소. 아직 없으면 받아서 다시 그린다
+  const f = pics.get(id);
+  if (!f) return '';
+  if (picSrc.has(f.id)) return picSrc.get(f.id);
+  if (Date.now() - (picBad.get(f.id) || 0) > 60e3) {
+    picBad.set(f.id, Date.now());
+    fileUrl(f).then((u) => { picSrc.set(f.id, u); renderAll(); }).catch(() => {});
+  }
+  return '';
+}
+/* 내 사진은 이 PC에 두고, 서버에 있는 것과 다르면 맞춘다 (다른 서버로 옮겨도 따라간다) */
+async function syncPic() {
+  const now = pics.get(uid);
+  if (!P.pic) { if (now) send({ t: 'pic', id: null }); return; }
+  const buf = Uint8Array.from(atob(P.pic.split(',')[1]), (c) => c.charCodeAt(0));
+  const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (now && now.id === id) return;
+  const blob = new Blob([buf]);
+  await putFile(id, blob);
+  await dbDo('files', 'readwrite', (s) => s.put({ id, blob }));
+  send({ t: 'pic', id });
+}
+async function setPic(file) { // 가운데를 정사각형으로 잘라 작게 줄인다
+  if (file) {
+    let b;
+    try { b = await createImageBitmap(file); } catch { return toast('이 사진은 열 수 없습니다. PNG나 JPG로 골라 주세요.'); }
+    const c = el('canvas', { width: 192, height: 192 }), g = c.getContext('2d'), z = Math.min(b.width, b.height);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 192, 192); g.imageSmoothingQuality = 'high';
+    g.drawImage(b, (b.width - z) / 2, (b.height - z) / 2, z, z, 0, 0, 192, 192); b.close();
+    P.pic = c.toDataURL('image/jpeg', 0.88);
+  } else P.pic = '';
+  save(); drawMe(); renderAll();
+  try { await syncPic(); } catch { toast('사진을 서버에 올리지 못했습니다. 다시 접속하면 자동으로 올립니다.', 5000); }
+}
+function drawMe() { $('meAv').replaceChildren(avatar(uid, P.name || '?')); $('meName').textContent = P.name; $('oPicDel').hidden = !P.pic; }
+/* 설정의 선택 버튼: 숨겨 둔 select 를 버튼으로 보여 준다. spot 은 화면 모서리를 직접 찍는 모양 */
+function drawPicks() {
+  for (const box of document.querySelectorAll('#setBody [data-for]')) {
+    const s = $(box.dataset.for), at = [...box.querySelectorAll('button')].indexOf(document.activeElement);
+    const btn = (o, corner) => {
+      const b = el('button', { type: 'button', title: o.textContent, disabled: o.disabled, className: corner ? o.value : '' }, corner ? el('i') : o.textContent);
+      if (corner) b.ariaLabel = o.textContent;
+      b.ariaPressed = String(o.value === s.value);
+      b.onclick = () => { s.value = o.value; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); drawPicks(); };
+      return b;
+    };
+    const opts = [...s.options].filter((o) => o.value !== 'free' || s.value === 'free'), isC = (o) => /^[tb][lr]$/.test(o.value);
+    if (box.classList.contains('spot')) box.replaceChildren(el('div', { className: 'scr' }, ...opts.filter(isC).map((o) => btn(o, true))), ...opts.filter((o) => !isC(o)).map((o) => btn(o)));
+    else box.replaceChildren(...opts.map((o) => btn(o)));
+    if (at >= 0) box.querySelectorAll('button')[at]?.focus();
+  }
 }
 const dayOf = (ts) => new Date(ts).toDateString(), minOf = (ts) => Math.floor(ts / 60e3);
 
@@ -848,15 +907,27 @@ async function openSettings() {
   $('oVoice').value = P.voice; $('oGate').value = P.gate; $('oGateAt').value = P.gateAt; $('oName').value = P.name;
   $('sB').value = P.q.b || '1'; $('sC').value = P.q.c || 'H264'; $('oOver').value = P.over ? P.overAt : ''; $('oKey').value = P.key; $('oAuto').checked = P.auto;
   voiceHint(); $('oCorner').value = P.pip.corner; $('oSize').value = P.pip.size; $('oFps').value = P.pip.fps; $('oOp').value = P.pip.op;
-  $('dSet').showModal();
+  drawMe(); drawPicks(); setTab(setAt); $('dSet').showModal();
 }
+let setAt = 'me';
+function setTab(t) {
+  setAt = t;
+  for (const b of document.querySelectorAll('#setNav [data-tab]')) b.ariaSelected = String(b.dataset.tab === t);
+  for (const s of document.querySelectorAll('#setBody [data-pane]')) s.hidden = s.dataset.pane !== t;
+  $('setBody').scrollTop = 0;
+}
+for (const b of document.querySelectorAll('#setNav [data-tab]')) b.onclick = () => setTab(b.dataset.tab);
+$('oPic').onclick = () => $('picFile').click();
+$('picFile').onchange = () => { const f = $('picFile').files[0]; $('picFile').value = ''; if (f) setPic(f); };
+$('oPicDel').onclick = () => setPic(null);
 $('oMic').onchange = () => { P.mic = $('oMic').value; save(); changeMic(); };
 const VOICE = { fast: '가공 없이 바로 보냅니다. 헤드셋을 쓸 때만 켜세요. 스피커를 쓰면 친구에게 자기 목소리가 되돌아 들립니다.', basic: '선풍기 같은 잡음과 울림을 줄입니다.', strong: '키보드 소리까지 줄입니다. 목소리가 0.1초 안쪽으로 조금 늦게 전달됩니다.' };
 function voiceHint() { $('vHint').textContent = VOICE[P.voice]; $('gateRow').hidden = P.gate !== 'manual'; }
 $('oVoice').onchange = () => { P.voice = $('oVoice').value; P.gate = P.voice === 'fast' ? 'open' : P.gate === 'open' ? 'auto' : P.gate; $('oGate').value = P.gate; save(); voiceHint(); changeMic(); };
 $('oGate').onchange = () => { P.gate = $('oGate').value; save(); voiceHint(); };
 $('oGateAt').oninput = () => { P.gateAt = Number($('oGateAt').value); save(); };
-$('oName').onchange = () => { const n = $('oName').value.trim(); if (!n) return ($('oName').value = P.name); P.name = n; save(); send({ t: 'name', name: n }); };
+$('oName').onchange = () => { const n = $('oName').value.trim(); if (!n) return ($('oName').value = P.name); P.name = n; save(); send({ t: 'name', name: n }); drawMe(); };
+$('oName').oninput = () => { $('meName').textContent = $('oName').value.trim() || P.name; };
 $('sB').onchange = () => { P.q.b = $('sB').value; save(); };
 $('sC').onchange = () => { P.q.c = $('sC').value; save(); };
 $('oOver').onchange = async () => { P.over = !!$('oOver').value; if (P.over) P.overAt = $('oOver').value; save(); closeOverlay(); setTimeout(openOverlay, 300); };
@@ -903,6 +974,9 @@ $('bShare').onclick = openShare;
 $('bSet').onclick = openSettings;
 $('sGo').onclick = startShare;
 for (const x of document.querySelectorAll('[name=sH],[name=sF],#sA')) x.onchange = shareHint;
+// 닫기(X)를 눌렀을 때 묻는 창
+if (desktop) desktop.onAskClose(() => { if (!$('dQuit').open) $('dQuit').showModal(); });
+for (const [id, what] of [['qHide', 'hide'], ['qQuit', 'quit']]) $(id).onclick = () => { $('dQuit').close(); desktop.closeAs(what); };
 $('chanForm').onsubmit = (e) => { e.preventDefault(); send({ t: 'chan', cid: chanEdit.c ? chanEdit.c.id : undefined, kind: chanEdit.kind, name: $('cName').value }); $('dChan').close(); };
 $('cDel').onclick = () => { if (confirm(`"${chanEdit.c.name}" 방을 삭제할까요? 되돌릴 수 없습니다.`)) { send({ t: 'chandel', cid: chanEdit.c.id }); $('dChan').close(); } };
 const grow = () => { const t = $('text'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };

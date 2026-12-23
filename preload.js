@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('hwangsApp', {
   version: ipcRenderer.sendSync('version'),
   checkUpdate: () => ipcRenderer.invoke('check-update'),
   onUpdateError: (fn) => ipcRenderer.on('update-error', () => fn()),
+  onAskClose: (fn) => ipcRenderer.on('ask-close', () => { fn(); ipcRenderer.send('ask-shown'); }),
+  closeAs: (what) => ipcRenderer.send('close-as', what),
   install: () => ipcRenderer.send('install'),
   onPip: (fn) => ipcRenderer.on('pip', (_e, type, v) => fn(type, v)),
 });

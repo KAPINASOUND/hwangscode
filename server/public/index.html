@@ -64,44 +64,69 @@
   <div class="foot"><p class="hint" id="sHint"></p><button data-close>취소</button><button class="primary" id="sGo">공유 시작</button></div>
 </dialog>
 
-<dialog id="dSet">
-  <h2 class="big">설정</h2>
-  <h3>내 목소리</h3>
-  <div class="fields">
-    <label>닉네임<input id="oName" maxlength="20" autocomplete="off"></label>
-    <label>음성 모드<select id="oVoice"><option value="fast">빠른 음성</option><option value="basic">기본</option><option value="strong" id="oStrong">강한 소음 제거</option></select></label>
-    <label>마이크<select id="oMic"></select></label>
-    <label>스피커<select id="oOut"></select></label>
-    <label>입력 감도<select id="oGate"><option value="auto">자동</option><option value="manual">직접 조절</option><option value="open">항상 열기</option></select></label>
-    <label class="pc">음소거 단축키<select id="oKey"><option value="Control+Shift+M">Ctrl+Shift+M</option><option value="Alt+M">Alt+M</option><option value="F9">F9</option><option value="">쓰지 않음</option></select></label>
+<dialog id="dSet" aria-label="설정">
+  <div id="setNav" role="tablist" aria-label="설정 메뉴">
+    <h2 class="big">설정</h2>
+    <button type="button" role="tab" data-tab="me">내 프로필</button>
+    <button type="button" role="tab" data-tab="voice">음성</button>
+    <button type="button" role="tab" data-tab="pip">PIP</button>
+    <button type="button" role="tab" data-tab="share">화면 공유</button>
+    <button type="button" role="tab" data-tab="app">앱</button>
+    <span class="gap"></span>
+    <button type="button" data-close>닫기</button>
   </div>
-  <p class="hint" id="vHint"></p>
-  <div class="lv"><meter id="lv" min="0" max="100" aria-label="내 목소리 크기"></meter><span id="lvAt"></span></div>
-  <label id="gateRow">이보다 큰 소리만 보내기<input type="range" id="oGateAt" min="0" max="100"></label>
+  <div id="setBody">
+    <section data-pane="me">
+      <h3>내 프로필</h3>
+      <div class="hero"><div id="meAv"></div><div class="grow"><div id="meName"></div><p class="hint">채팅과 음성방에서 친구들에게 이렇게 보입니다.</p></div></div>
+      <div class="set"><div class="t"><b>프로필 사진</b><p class="hint">가운데를 정사각형으로 잘라서 씁니다.</p></div>
+        <div class="v row"><button type="button" class="primary" id="oPic">사진 고르기</button><button type="button" id="oPicDel">사진 지우기</button><input type="file" id="picFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden></div></div>
+      <div class="set"><div class="t"><b>닉네임</b></div><div class="v"><input id="oName" maxlength="20" autocomplete="off" aria-label="닉네임"></div></div>
+    </section>
 
-  <h3>게임 위 작은 화면 (PIP)</h3>
-  <div class="fields">
-    <label class="pc">위치<select id="oCorner"><option value="tr">오른쪽 위</option><option value="tl">왼쪽 위</option><option value="br">오른쪽 아래</option><option value="bl">왼쪽 아래</option><option value="free">직접 옮긴 자리</option></select></label>
-    <label class="pc">크기<select id="oSize"><option value="360">작게</option><option value="480">보통</option><option value="640">크게</option><option value="free">직접 맞춘 크기</option></select></label>
-    <label>프레임<select id="oFps"><option value="60">60프레임</option><option value="30">30프레임 (부하 줄이기)</option></select></label>
-    <label class="pc">불투명도<input type="range" id="oOp" min="30" max="100" step="5"></label>
-    <label class="pc">말하는 사람 이름<select id="oOver"><option value="tl">왼쪽 위에 표시</option><option value="tr">오른쪽 위에 표시</option><option value="bl">왼쪽 아래에 표시</option><option value="br">오른쪽 아래에 표시</option><option value="">표시하지 않음</option></select></label>
+    <section data-pane="voice">
+      <h3>음성</h3>
+      <div class="set"><div class="t"><b>마이크</b></div><div class="v"><select id="oMic" aria-label="마이크"></select>
+        <div class="lv"><meter id="lv" min="0" max="100" aria-label="내 목소리 크기"></meter><span id="lvAt"></span></div></div></div>
+      <div class="set"><div class="t"><b>스피커</b></div><div class="v"><select id="oOut" aria-label="스피커"></select></div></div>
+      <div class="set"><div class="t"><b>음성 모드</b></div><div class="v"><select id="oVoice" hidden><option value="fast">빠른 음성</option><option value="basic">기본</option><option value="strong" id="oStrong">강한 소음 제거</option></select><div class="seg" data-for="oVoice" role="group" aria-label="음성 모드"></div><p class="hint" id="vHint"></p></div></div>
+      <div class="set"><div class="t"><b>입력 감도</b></div><div class="v"><select id="oGate" hidden><option value="auto">자동</option><option value="manual">직접 조절</option><option value="open">항상 열기</option></select><div class="seg" data-for="oGate" role="group" aria-label="입력 감도"></div>
+        <label id="gateRow">이보다 큰 소리만 보내기<input type="range" id="oGateAt" min="0" max="100"></label></div></div>
+      <div class="set pc"><div class="t"><b>음소거 단축키</b></div><div class="v"><select id="oKey" hidden><option value="Control+Shift+M">Ctrl+Shift+M</option><option value="Alt+M">Alt+M</option><option value="F9">F9</option><option value="">쓰지 않음</option></select><div class="seg" data-for="oKey" role="group" aria-label="음소거 단축키"></div></div></div>
+    </section>
+
+    <section data-pane="pip">
+      <h3>게임 위 작은 화면 (PIP)</h3>
+      <div class="pair pc">
+        <div><b>작은 화면 위치</b><select id="oCorner" hidden><option value="tl">왼쪽 위</option><option value="tr">오른쪽 위</option><option value="bl">왼쪽 아래</option><option value="br">오른쪽 아래</option><option value="free">직접 옮긴 자리</option></select><div class="spot" data-for="oCorner" role="group" aria-label="작은 화면 위치"></div></div>
+        <div><b>말하는 사람 이름 위치</b><select id="oOver" hidden><option value="tl">왼쪽 위</option><option value="tr">오른쪽 위</option><option value="bl">왼쪽 아래</option><option value="br">오른쪽 아래</option><option value="">표시하지 않음</option></select><div class="spot tag" data-for="oOver" role="group" aria-label="말하는 사람 이름 위치"></div></div>
+      </div>
+      <div class="set pc"><div class="t"><b>크기</b></div><div class="v"><select id="oSize" hidden><option value="360">작게</option><option value="480">보통</option><option value="640">크게</option><option value="free">직접 맞춘 크기</option></select><div class="seg" data-for="oSize" role="group" aria-label="크기"></div></div></div>
+      <div class="set"><div class="t"><b>프레임</b></div><div class="v"><select id="oFps" hidden><option value="60">60프레임</option><option value="30">30프레임, 가벼움</option></select><div class="seg" data-for="oFps" role="group" aria-label="프레임"></div></div></div>
+      <div class="set pc"><div class="t"><b>불투명도</b></div><div class="v"><input type="range" id="oOp" min="30" max="100" step="5" aria-label="불투명도"></div></div>
+      <p class="hint pc"><kbd>Ctrl+Shift+P</kbd> 숨기기/보이기 &nbsp; <kbd>Ctrl+Shift+L</kbd> 위치와 크기 직접 조절</p>
+    </section>
+
+    <section data-pane="share">
+      <h3>화면 공유</h3>
+      <div class="set"><div class="t"><b>전송량</b><p class="hint">업로드가 느리면 절약을 고르세요.</p></div><div class="v"><select id="sB" hidden><option value="0.6">절약</option><option value="1">보통</option><option value="1.5">고화질</option></select><div class="seg" data-for="sB" role="group" aria-label="전송량"></div></div></div>
+      <div class="set"><div class="t"><b>압축 방식</b><p class="hint">잘 모르면 H.264로 두세요. AV1은 최신 그래픽카드용입니다.</p></div><div class="v"><select id="sC" hidden><option value="H264">H.264</option><option value="AV1">AV1</option><option value="VP9">VP9</option><option value="VP8">VP8</option></select><div class="seg" data-for="sC" role="group" aria-label="압축 방식"></div></div></div>
+      <p class="hint">다음 공유부터 적용됩니다. 화질과 프레임은 공유를 시작할 때 고릅니다.</p>
+    </section>
+
+    <section data-pane="app">
+      <h3>앱</h3>
+      <div class="set pc"><div class="t"><b>자동 실행</b></div><div class="v"><label class="check"><input type="checkbox" id="oAuto"> PC를 켤 때 조용히 실행</label></div></div>
+      <div class="set pc"><div class="t"><b>업데이트 확인</b></div><div class="v"><div class="upd"><button type="button" id="oUp" title="업데이트 확인" aria-label="업데이트 확인"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4l2.7-2.5M21 20v-5.5h-5.5"/></svg></button><span id="oUpMsg" role="status"></span><button type="button" class="primary" id="oUpGo" hidden>다시 시작</button></div></div></div>
+      <div class="set"><div class="t"><b>서버</b></div><div class="v row"><button type="button" id="oInvite">링크 주소 복사</button><button type="button" id="oOut2" class="danger">이 서버에서 나가기</button></div></div>
+    </section>
   </div>
-  <p class="hint pc">Ctrl+Shift+P 숨기기/보이기, Ctrl+Shift+L 위치와 크기 직접 조절</p>
-
-  <h3>화면 보내기</h3>
-  <div class="fields">
-    <label>전송량<select id="sB"><option value="0.6">절약 (업로드가 느릴 때)</option><option value="1">보통</option><option value="1.5">고화질</option></select></label>
-    <label>압축 방식<select id="sC"><option value="H264">H.264 (추천)</option><option value="AV1">AV1 (최신 그래픽카드)</option><option value="VP9">VP9</option><option value="VP8">VP8 (호환용)</option></select></label>
-  </div>
-  <p class="hint">다음 공유부터 적용됩니다.</p>
-
-  <h3>앱</h3>
-  <label class="check pc"><input type="checkbox" id="oAuto"> PC를 켤 때 조용히 실행</label>
-  <div class="upd pc"><span>업데이트 확인</span><button type="button" id="oUp" title="업데이트 확인" aria-label="업데이트 확인"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4L3 9.5M3 4v5.5h5.5M4 13a8 8 0 0 0 14.3 4l2.7-2.5M21 20v-5.5h-5.5"/></svg></button><span id="oUpMsg" role="status"></span><button type="button" class="primary" id="oUpGo" hidden>다시 시작</button></div>
-  <div class="foot"><button id="oInvite">링크 주소 복사</button><button id="oOut2" class="danger">이 서버에서 나가기</button><span class="gap"></span><button class="primary" data-close>닫기</button></div>
 </dialog>
 
+<dialog id="dQuit" aria-labelledby="qTitle">
+  <h2 class="big" id="qTitle">황스코드를 종료할까요?</h2>
+  <div class="row"><button type="button" id="qHide" autofocus>최소화</button><button type="button" id="qQuit">종료</button><button type="button" data-close>취소</button></div>
+</dialog>
 <dialog id="dChan">
   <form id="chanForm">
     <h2 id="cTitle"></h2>

@@ -134,13 +134,65 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 .m:hover .x,.x:focus-visible{opacity:1}
 .m img{display:block;max-width:min(420px,100%);max-height:320px;border-radius:12px;cursor:zoom-in}
 .m .f{max-width:100%;overflow:hidden;text-overflow:ellipsis;border-radius:14px}
+.av{position:relative;overflow:hidden}
+.av img,.m .av img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;border-radius:0;cursor:inherit}
 .empty{color:var(--sub)}
 #composer{display:flex;gap:8px;padding-top:12px;align-items:flex-end}
 #text{resize:none;max-height:160px}
 #composer button{min-height:44px;flex:none}
 
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:26px;width:min(700px,94vw);max-height:92vh;overflow:auto}
+#dSet{width:min(960px,94vw);height:min(660px,90vh);max-height:none;padding:0;overflow:hidden;background:var(--bg)}
+#dSet[open]{display:grid;grid-template-columns:212px minmax(0,1fr)}
+#setNav{background:var(--mint);color:var(--ink);padding:26px 14px 14px;display:flex;flex-direction:column;gap:4px}
+#setNav h2{font-size:46px;line-height:1.1;padding:0 10px 20px}
+#setNav button{background:none;text-align:left;font-size:16px;font-weight:700;min-height:44px;padding:0 12px}
+#setNav button:hover{background:#07110e1f}
+#setNav [aria-selected=true],#setNav [aria-selected=true]:hover{background:var(--ink);color:var(--mint)}
+#setNav [data-close]{border:2px solid var(--ink);text-align:center}
+#setNav [data-close]:hover{background:var(--ink);color:var(--mint)}
+#setNav :focus-visible{outline-color:var(--ink)}
+#setBody{overflow:auto;padding:30px 32px 24px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#setBody h3{font-size:26px;line-height:1.2;font-weight:800;margin:0 0 14px}
+#setBody .hint{margin-top:4px}
+.set{display:grid;grid-template-columns:150px minmax(0,1fr);gap:20px;align-items:start;padding:15px 0;border-top:1px solid var(--up2)}
+.set .t{padding-top:9px}
+.set .v{min-width:0}
+.set .row{margin:0;flex-wrap:wrap}
+.set .v>input[type=range]{margin-top:14px}
+.set .lv{margin:12px 0 0}
+.set #gateRow{margin-top:12px}
+.set #gateRow input{margin-top:8px}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;min-height:44px;padding:0 8px;background:var(--up)}
+.seg button:hover,.spot button:hover{background:var(--line)}
+.seg button[aria-pressed=true],.spot>button[aria-pressed=true]{background:var(--mint);color:var(--ink)}
+.seg button:disabled{opacity:.45;cursor:default}
+.hero{display:flex;gap:22px;align-items:center;padding:6px 0 24px}
+.hero .grow{flex:1;min-width:0}
+#meAv .av{width:112px;height:112px;font-size:48px}
+#meName{font-size:34px;font-weight:800;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:2px 0 18px}
+.spot{margin-top:10px}
+.spot .scr{aspect-ratio:16/8;background:var(--up);border-radius:10px;padding:10px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:8px}
+.spot .scr button{min-height:0;padding:6px;background:none;display:flex}
+.spot .scr button:hover{background:var(--up2)}
+.spot .tr,.spot .br{justify-content:flex-end}
+.spot .bl,.spot .br{align-items:flex-end}
+.spot i{width:52px;height:30px;border-radius:4px;border:2px dashed var(--line)}
+.spot.tag i{width:56px;height:14px}
+.spot .scr [aria-pressed=true] i{background:var(--mint);border:0}
+.spot>button{margin-top:8px;width:100%;background:var(--up)}
+kbd{font:inherit;font-size:13px;color:var(--text);background:var(--up2);border-radius:4px;padding:2px 7px}
 dialog::backdrop{background:#000c}
+#dQuit{width:min(440px,94vw);background:var(--mint);color:var(--ink);border:0;padding:30px 28px 26px;overflow:hidden}
+#dQuit h2{font-size:32px;margin-bottom:24px}
+#dQuit .row{margin:0}
+#dQuit button{flex:1;min-height:48px;font-weight:700;background:none;border:2px solid var(--ink)}
+#dQuit button:hover{background:#07110e1f}
+#dQuit #qHide{background:var(--ink);color:var(--mint)}
+#dQuit #qHide:hover{background:#1C2B27}
+#dQuit :focus-visible{outline-color:var(--ink)}
 #dChan{width:400px}
 #dChan h2{margin-bottom:14px}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}

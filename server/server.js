@@ -281,6 +281,16 @@ wss.on('connection', (ws, req) => {
         if (text || file) record(user, 'msg', { ch: ch.id, text, file });
         return;
       }
+      case 'pic': { // 프로필 사진. 기록으로 남겨서 접속하지 않은 사람의 사진도 채팅에 보인다
+        let file = null;
+        if (m.id) {
+          if (!FILE_ID.test(m.id)) return;
+          try { if (fs.statSync(path.join(FILES, m.id)).size > 300 * 1024) return; } catch { return; }
+          file = { id: m.id, name: '프로필', size: 0, mime: 'image/jpeg' };
+        }
+        for (const e of [...events.values()]) if (e.type === 'pic' && e.uid === user.uid) events.delete(e.id); // 예전 사진 기록은 지운다
+        return record(user, 'pic', { file });
+      }
       case 'del': {
         const e = events.get(m.id);
         if (e && e.type === 'msg' && e.uid === user.uid) record(user, 'del', { target: e.id });
