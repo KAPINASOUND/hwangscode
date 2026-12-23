@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, shell, Menu, screen, globalShortcut, Tray, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, shell, Menu, screen, globalShortcut, Tray, protocol, dialog } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -25,7 +25,7 @@ function createWindow() {
   });
   Menu.setApplicationMenu(null);
   win.loadURL(PAGE_URL);
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('will-navigate', (e) => { if (e.url.split(/[?#]/)[0] !== PAGE_URL) e.preventDefault(); }); // 서버에서 나갈 때 앱 화면을 새로 여는 것만 허용
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (frameName === 'pip' && url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: {
       frame: false, show: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, resizable: true, maximizable: false, minimizable: false, fullscreenable: false,
@@ -38,8 +38,24 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('did-create-window', (w, d) => { if (d.frameName === 'pip') setupPip(w); if (d.frameName === 'overlay') setupOverlay(w); });
-  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } }); // 닫아도 통화가 이어지도록 작업 표시줄 아이콘으로 남는다
+  win.on('close', (e) => { if (!quitting) { e.preventDefault(); askClose(); } });
   win.on('closed', () => { win = null; if (pip && !pip.isDestroyed()) pip.close(); });
+}
+
+/* ---------- 닫기(X)를 누르면 최소화할지 종료할지 묻는다 ---------- */
+let asking = false;
+async function askClose() {
+  if (asking) return;
+  asking = true;
+  try {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question', title: '황스코드', message: '황스코드를 종료할까요?',
+      detail: '최소화: 통화를 유지한 채 작업 표시줄 오른쪽 아래에 숨깁니다.\n종료: 앱을 완전히 끕니다. 통화 중이면 끊깁니다.',
+      buttons: ['최소화', '종료', '취소'], defaultId: 0, cancelId: 2, noLink: true,
+    });
+    if (response === 0 && win) win.hide(); // 통화는 이어지고 작업 표시줄 아이콘으로 다시 연다
+    if (response === 1) app.quit();
+  } finally { asking = false; }
 }
 
 /* ---------- 말하는 사람 이름 표시 ---------- */
