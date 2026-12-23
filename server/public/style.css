@@ -70,6 +70,11 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 .ch .new{width:9px;height:9px;border-radius:50%;background:var(--mint)}
 .ch>.ed{background:none;padding:0 8px;font-size:13px;display:none}
 .ch:hover>.ed,.ch:focus-within>.ed{display:block}
+.upd{display:flex;align-items:center;gap:10px;min-height:44px}
+#oUp{display:grid;place-content:center;width:40px;padding:0}
+#oUp.spin svg{animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#oUpMsg{flex:1;color:var(--sub);font-size:14px}
 #update{background:var(--up);border-radius:8px;padding:12px;margin-top:8px}
 #update button{flex:1;padding:0 8px}
 
@@ -149,4 +154,4 @@ meter::-webkit-meter-optimum-value{background:var(--mint);border-radius:6px}
 #view img{display:block;max-width:94vw;max-height:92vh}
 #toast{position:fixed;left:50%;bottom:86px;transform:translateX(-50%);background:var(--text);color:var(--ink);padding:10px 16px;border-radius:8px;max-width:80vw;opacity:0;pointer-events:none;transition:opacity .15s;z-index:9}
 #toast.on{opacity:1}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

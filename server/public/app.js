@@ -839,11 +839,26 @@ $('sC').onchange = () => { P.q.c = $('sC').value; save(); };
 $('oOver').onchange = async () => { P.over = !!$('oOver').value; if (P.over) P.overAt = $('oOver').value; save(); closeOverlay(); setTimeout(openOverlay, 300); };
 $('oKey').onchange = () => { P.key = $('oKey').value; save(); setHotkey(); };
 $('oAuto').onchange = () => { P.auto = $('oAuto').checked; save(); if (desktop) desktop.autostart(P.auto); };
+let upState = '';
+function upMsg(state, v) {
+  upState = state;
+  $('oUpMsg').textContent = { check: '확인하는 중입니다', latest: `최신 버전입니다 (${desktop.version})`, loading: `새 버전(${v})을 받는 중입니다`, ready: `새 버전(${v})이 준비됐습니다`,
+    local: '직접 만든 앱이라 확인할 수 없습니다. GitHub Releases에서 받아 설치해 주세요.', fail: '확인하지 못했습니다. 잠시 뒤 다시 눌러 주세요.' }[state] || `지금 버전 ${desktop.version}`;
+  $('oUpGo').hidden = state !== 'ready';
+}
+$('oUp').onclick = async () => {
+  if ($('oUp').classList.contains('spin')) return;
+  $('oUp').classList.add('spin'); upMsg('check');
+  const [r] = await Promise.all([desktop.checkUpdate().catch(() => ({ state: 'fail' })), new Promise((ok) => setTimeout(ok, 700))]); // 적어도 한 바퀴는 돈다
+  $('oUp').classList.remove('spin'); if (upState === 'check') upMsg(r.state, r.version);
+};
 if (desktop) {
   desktop.onMute(() => { if (vc) toggleMute(); });
-  desktop.onUpdate((v) => { $('upText').textContent = `새 버전(${v})이 준비됐습니다`; $('update').hidden = false; });
+  desktop.onUpdate((v) => { $('upText').textContent = `새 버전(${v})이 준비됐습니다`; $('update').hidden = false; upMsg('ready', v); });
+  desktop.onUpdateError(() => { if (upState === 'loading') upMsg('fail'); });
+  upMsg('');
 }
-$('upGo').onclick = () => { if (!vc || confirm('통화가 끊깁니다. 지금 다시 시작할까요?')) desktop.install(); };
+$('upGo').onclick = $('oUpGo').onclick = () => { if (!vc || confirm('통화가 끊깁니다. 지금 다시 시작할까요?')) desktop.install(); };
 $('upNo').onclick = () => { $('update').hidden = true; };
 $('oOut').onchange = () => { P.out = $('oOut').value; save(); applyAllAudio(); };
 for (const id of ['oCorner', 'oSize', 'oFps', 'oOp']) $(id).oninput = () => {

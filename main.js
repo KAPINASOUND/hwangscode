@@ -175,15 +175,28 @@ app.whenReady().then(() => {
 function showWin() { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
 
 /* ---------- 자동 업데이트: GitHub Releases 에서 받아 두고, 다시 시작할 때 적용 ---------- */
+let checkNow = async () => ({ state: 'fail' }), upReady = '';
+ipcMain.on('version', (e) => { e.returnValue = app.getVersion(); });
+ipcMain.handle('check-update', (e) => (fromApp(e) ? checkNow() : { state: 'fail' })); // 설정 창의 "업데이트 확인"
 function setupUpdate() {
   if (!app.isPackaged) return;
   let up;
   try { up = require('electron-updater').autoUpdater; } catch (e) { return console.warn('업데이트 모듈 없음', e.message); }
   up.autoDownload = true; up.autoInstallOnAppQuit = true;
-  up.on('error', (e) => console.warn('업데이트 확인 실패', e.message));
-  up.on('update-downloaded', (i) => { if (win) win.webContents.send('update', i.version); });
+  up.on('error', (e) => { console.warn('업데이트 확인 실패', e.message); if (win) win.webContents.send('update-error'); });
+  up.on('update-downloaded', (i) => { upReady = i.version; if (win) win.webContents.send('update', i.version); });
   ipcMain.on('install', (e) => { if (fromApp(e)) { quitting = true; up.quitAndInstall(true, true); } });
-  const check = () => up.checkForUpdates().catch(() => {});
+  checkNow = async () => {
+    if (upReady) return { state: 'ready', version: upReady };
+    try {
+      const r = await up.checkForUpdates();
+      if (!r) return { state: 'fail' };
+      if (r.downloadPromise) r.downloadPromise.catch(() => {}); // 받다가 실패하면 위의 error 에서 알린다
+      if (upReady) return { state: 'ready', version: upReady };
+      return r.isUpdateAvailable ? { state: 'loading', version: r.updateInfo.version } : { state: 'latest' };
+    } catch (e) { return { state: /app-update\.yml/.test(e.message) ? 'local' : 'fail' }; } // local: Releases 에서 받지 않고 직접 만든 앱
+  };
+  const check = () => checkNow();
   setTimeout(check, 5000); setInterval(check, 4 * 3600e3);
 }
 app.on('before-quit', () => { quitting = true; });
