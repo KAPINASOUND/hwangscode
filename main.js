@@ -124,7 +124,7 @@ function createWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('did-create-window', (w, d) => { if (d.frameName === 'pip') setupPip(w); if (d.frameName === 'overlay' || /^alert\d+$/.test(d.frameName)) setupOverlay(w); });
+  win.webContents.on('did-create-window', (w, d) => { if (d.frameName === 'pip') setupPip(w); if (d.frameName === 'overlay' || /^alert\d+$/.test(d.frameName)) setupOverlay(w); if (/^alert\d+$/.test(d.frameName)) alertWin = w; });
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); askClose(); } });
   win.on('closed', () => { win = null; if (pip && !pip.isDestroyed()) pip.close(); });
 }
@@ -156,6 +156,23 @@ function overBounds() {
   const a = screen.getPrimaryDisplay().bounds, width = 210, height = 640, gap = 16;
   return { width, height, x: overAt[1] === 'r' ? a.x + a.width - width - gap : a.x + gap, y: overAt[0] === 'b' ? a.y + a.height - height - gap : a.y + gap };
 }
+/* 알림 창에서 빈 곳은 클릭이 뒤의 게임으로 통과한다. 알림이 떠 있는 동안만 마우스 위치를 보고, 알림 위에 있을 때만 클릭을 받는다 */
+let alertWin = null, alertTimer = null, alertIn = false;
+function watchAlert(on) {
+  clearInterval(alertTimer); alertTimer = null; alertIn = false;
+  const w = alertWin && !alertWin.isDestroyed() ? alertWin : null;
+  if (w) w.setIgnoreMouseEvents(true);
+  if (!on || !w) return;
+  alertTimer = setInterval(() => {
+    if (w.isDestroyed() || !win) return watchAlert(false);
+    const p = screen.getCursorScreenPoint(), b = w.getBounds(), x = p.x - b.x, y = p.y - b.y, inside = x >= 0 && y >= 0 && x < b.width && y < b.height;
+    if (inside || alertIn) win.webContents.send('alert-at', inside ? x : -1, inside ? y : -1);
+    alertIn = inside;
+  }, 50);
+}
+ipcMain.on('alert-live', (e, on) => { if (fromApp(e)) watchAlert(!!on); });
+ipcMain.on('alert-hit', (e, on) => { if (fromApp(e) && alertTimer && !alertWin.isDestroyed()) alertWin.setIgnoreMouseEvents(!on); });
+ipcMain.on('show-win', (e) => { if (fromApp(e)) showWin(); });
 function setupOverlay(w) {
   w.setAlwaysOnTop(true, 'screen-saver'); w.setContentProtection(true); w.setIgnoreMouseEvents(true);
   w.webContents.on('will-navigate', (e) => e.preventDefault());

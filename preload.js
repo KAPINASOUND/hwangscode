@@ -24,5 +24,9 @@ contextBridge.exposeInMainWorld('hwangsApp', {
   onAskClose: (fn) => ipcRenderer.on('ask-close', () => { fn(); ipcRenderer.send('ask-shown'); }),
   closeAs: (what) => ipcRenderer.send('close-as', what),
   install: () => ipcRenderer.send('install'),
+  showWin: () => ipcRenderer.send('show-win'),
+  alertLive: (on) => ipcRenderer.send('alert-live', on),
+  alertHit: (on) => ipcRenderer.send('alert-hit', on),
+  onAlertAt: (fn) => ipcRenderer.on('alert-at', (_e, x, y) => fn(x, y)),
   onPip: (fn) => ipcRenderer.on('pip', (_e, type, v) => fn(type, v)),
 });
