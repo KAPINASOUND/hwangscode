@@ -233,7 +233,8 @@ async function fetchNew() {
   if (!top || top === fetched || num(top) <= num(desktop.version)) return;
   fetched = top;
   for (let i = 0; i < 5 && fetched === top; i++) { // 인터넷이 잠깐 불안하면 1분 간격으로 다시 해 본다
-    const { state } = await desktop.checkUpdate().catch(() => ({ state: 'fail' }));
+    const { state, version } = await desktop.checkUpdate().catch(() => ({ state: 'fail' }));
+    if (state === 'loading' && upState !== 'ready' && upState !== 'check') upMsg(state, version);
     if (state !== 'fail' && state !== 'latest') return;
     await new Promise((ok) => setTimeout(ok, 60e3));
   }
@@ -284,8 +285,8 @@ function closePops() { if (pops) { const w = pops.win; pops = null; try { w.clos
 
 /* ---------- 업데이트 소식 ----------
    새 기능을 넣으면 key 와 items 를 바꾼다. key 가 바뀐 뒤 처음 들어온 사람에게 한 번 뜬다. 사진은 public 폴더의 news-*.png */
-const NEWS = { key: '2026-12-24-5', items: [
-  ['bell', '새 버전은 알아서 바로', '새 버전이 나오면 공지가 뜨고, 황스코드가 바로 받아 둬요. 쓰던 앱은 꺼지지 않고, 다음에 껐다 켜면 새 버전이 돼요.', 'news-notice.png'],
+const NEWS = { key: '2026-12-24-6', items: [
+  ['bell', '새 버전은 알아서 바로', '새 버전이 나오면 공지가 뜨고, 황스코드가 바로 받아 둬요. 공지의 여기를 누르면 받고 있는지 볼 수 있어요. 쓰던 앱은 꺼지지 않고, 다음에 껐다 켜면 새 버전이 돼요.', 'news-notice.png'],
   ['pip', 'PIP에 닫기 버튼', 'PIP에 마우스를 올리면 오른쪽 위에 X가 나와요. 누르면 PIP만 닫히고, 화면은 황스코드 안에서 계속 볼 수 있어요. 끌어서 옮기기, 테두리로 크기 바꾸기, 더블클릭 전체 화면도 그대로예요.', 'news-pip.png'],
   ['voice', '게임 중에도 끊기지 않는 목소리', '게임이 컴퓨터를 많이 쓰거나 인터넷이 흔들려도 목소리가 덜 밀리고 덜 끊겨요. 따로 설정할 건 없어요.'],
   ['duo', '두 명 화면을 동시 시청', '한 음성방에서 2명까지 함께 공유할 수 있어요. 한 명씩 골라 보거나, 동시 시청을 누르면 반반으로 나눠 보여 줘요.', 'news-duo.png'],
@@ -1058,7 +1059,7 @@ function renderMsgs(force) {
       const [head, ...rest] = e.data.text.split('\n');
       return out.push(el('div', { className: 'notice' }, el('b', { textContent: head }), ...rest.map((x) => {
         const at = x.indexOf(SET_APP); if (at < 0) return el('p', { textContent: x });
-        const go = el('button', { type: 'button', className: 'link', textContent: SET_APP }); go.onclick = () => { setAt = 'app'; openSettings(); };
+        const go = el('button', { type: 'button', className: 'link', textContent: '여기' }); go.onclick = async () => { setAt = 'app'; await openSettings(); $('oUp').click(); };
         return el('p', {}, x.slice(0, at), go, x.slice(at + SET_APP.length));
       })));
     }
@@ -1077,7 +1078,7 @@ function renderMsgs(force) {
   if (all.length && document.hasFocus()) { P.read[curCh] = all.at(-1).ts; save(); }
 }
 
-const SET_APP = '설정 → 앱'; // 공지의 이 글자를 누르면 그 화면이 열린다
+const SET_APP = '설정 → 앱'; // 공지의 이 글자를 "여기" 로 바꿔 보여 준다. 누르면 그 화면을 열고 업데이트 확인까지 누른다. 서버가 보내는 글은 예전 버전을 위해 그대로 둔다
 
 /* ---------- 왼쪽 목록 ---------- */
 let sideLate = false;
@@ -1308,6 +1309,7 @@ function upMsg(state, v) {
   upState = state;
   $('oUpMsg').textContent = { check: '확인하는 중입니다', latest: `최신 버전입니다 (${desktop.version})`, loading: `새 버전(${v})을 받는 중입니다`, ready: `새 버전(${v})이 준비됐습니다`,
     local: '직접 만든 앱이라 확인할 수 없습니다. GitHub Releases에서 받아 설치해 주세요.', fail: '확인하지 못했습니다. 잠시 뒤 다시 눌러 주세요.' }[state] || `지금 버전 ${desktop.version}`;
+  if (state === 'check' || state === 'loading') $('oUpMsg').append(el('span', { className: 'dots', ariaHidden: 'true' }, ...'...'.split('').map((textContent) => el('i', { textContent }))));
   $('oUpGo').hidden = state !== 'ready';
 }
 $('oUp').onclick = async () => {
