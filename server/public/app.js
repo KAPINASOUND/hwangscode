@@ -1,0 +1,888 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const desktop = window.hwangsApp || null; // 이름이 같으면 충돌해 앱이 멈추므로 다르게 둔다
+const rid = () => crypto.randomUUID();
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in n ? (n[k] = v) : n.setAttribute(k, v);
+  n.append(...kids.filter((x) => x != null && x !== false));
+  return n;
+}
+let toastTimer;
+function toast(t, ms = 3500) {
+  $('toast').textContent = t; $('toast').classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
+}
+
+/* ---------- 저장되는 설정 ---------- */
+const P = Object.assign({ secret: rid() + rid(), name: '', url: '', pass: '', mic: '', out: '', voice: 'basic', gate: 'auto', gateAt: 35, over: true, overAt: 'tl', key: 'Control+Shift+M', auto: true, vols: {}, svols: {}, read: {}, q: {} },
+  (() => { try { return JSON.parse(localStorage.hwangs || '{}'); } catch { return {}; } })());
+P.pip = Object.assign({ corner: 'tr', size: '480', fps: 60, op: 100, bounds: null }, P.pip);
+const save = () => { try { localStorage.hwangs = JSON.stringify(P); } catch {} };
+save();
+
+/* ---------- 내 PC 사본 (기록, 파일) ---------- */
+let db = null;
+const openDb = (name) => new Promise((ok) => {
+  const r = indexedDB.open(name, 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('events', { keyPath: 'id' }); r.result.createObjectStore('files', { keyPath: 'id' }); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => ok(null);
+});
+const dbDo = (store, mode, fn) => new Promise((ok) => {
+  if (!db) return ok(null);
+  try {
+    const tx = db.transaction(store, mode), r = fn(tx.objectStore(store));
+    tx.oncomplete = () => ok(r && r.result); tx.onerror = tx.onabort = () => ok(null);
+  } catch { ok(null); }
+});
+
+/* ---------- 상태 ---------- */
+const sid = rid();
+let ws = null, base = '', uid = '', token = '', ice = [], maxFile = 25 << 20, wantOnline = false, retry = 0, pingTimer;
+let users = [];
+const evs = new Map(), dels = new Set(), chans = new Map();
+let curCh = 't-main', limit = 150;
+let vc = null, mute = false, deaf = false, mic = null;
+let share = null; // {id, stream, h, fps, codec, mult}
+const watching = new Map(); // sid -> {mode:'full'|'pip'|'off', stream}
+const pcs = new Map(); // pid -> peer connection 정보
+const send = (m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const sig = (to, data) => send({ t: 'sig', to, data });
+const userOf = (s) => users.find((u) => u.sid === s);
+
+/* ---------- 접속 ---------- */
+function parseAddr(v) {
+  v = v.trim();
+  let code = null;
+  const i = v.indexOf('#');
+  if (i >= 0) { try { code = decodeURIComponent(v.slice(i + 1)); } catch {} v = v.slice(0, i); }
+  if (!/^https?:\/\//i.test(v)) v = (/^(localhost|127\.|192\.168\.|10\.)/.test(v) ? 'http://' : 'https://') + v;
+  return { url: new URL(v).origin, code };
+}
+async function login() {
+  let a;
+  try { a = parseAddr($('inUrl').value); } catch { return status('링크 주소 형식이 맞지 않습니다.'); }
+  P.url = a.url; P.name = $('inName').value.trim(); P.pass = ''; P.auto = $('inAuto').checked; save();
+  if (desktop) desktop.autostart(P.auto);
+  enter($('inCode').value);
+}
+let pin = '';
+async function enter(code) { // code 가 없으면 예전에 받은 통행증으로 바로 들어간다
+  pin = code || ''; base = P.url; wantOnline = true;
+  $('login').classList.add('busy');
+  if (db) db.close();
+  db = await openDb('hwangs-' + new URL(base).host);
+  evs.clear(); dels.clear();
+  merge((await dbDo('events', 'readonly', (s) => s.getAll())) || []);
+  connect();
+}
+async function connect() {
+  if (!wantOnline) return;
+  status('서버에 들어가는 중입니다. 서버가 쉬고 있었다면 1분쯤 걸립니다.');
+  const s = new WebSocket(base.replace(/^http/, 'ws'));
+  ws = s;
+  s.onopen = () => send({ t: 'join', sid, secret: P.secret, pass: P.pass || undefined, code: pin || undefined, name: P.name });
+  s.onmessage = (e) => { if (ws === s) onServer(JSON.parse(e.data)); };
+  s.onclose = () => {
+    if (ws !== s) return;
+    ws = null; clearInterval(pingTimer);
+    if (!wantOnline) return;
+    status('서버와 연결이 끊겨 다시 연결하는 중입니다.');
+    setTimeout(connect, Math.min(8000, 800 * 2 ** retry++));
+  };
+}
+function status(t) {
+  if ($('app').hidden) $('loginMsg').textContent = $('busyMsg').textContent = t || '';
+  $('net').hidden = !t; $('net').textContent = t || '';
+}
+function sendVoice() { send({ t: 'voice', ch: vc, mute, deaf, share: share ? share.label : null }); }
+
+function onServer(m) {
+  switch (m.t) {
+    case 'denied':
+      wantOnline = false; P.pass = ''; save(); $('app').hidden = true; $('login').hidden = false; $('login').classList.remove('busy'); status(m.why); $('inCode').value = ''; $('inCode').focus(); break;
+    case 'welcome': {
+      uid = m.uid; token = m.token; P.pass = m.pass; pin = ''; save(); ice = m.ice; maxFile = m.maxFile; retry = 0;
+      $('login').hidden = true; $('app').hidden = false; status('');
+      clearInterval(pingTimer); pingTimer = setInterval(() => send({ t: 'ping' }), 30000);
+      const have = new Set(m.events.map((e) => e.id));
+      const extra = m.full ? [] : [...evs.values()].filter((e) => !have.has(e.id));
+      merge(m.events);
+      for (let i = 0, part = [], size = 0; i <= extra.length; i++) { // 서버가 잃어버린 기록 되돌려 주기
+        const len = i < extra.length ? JSON.stringify(extra[i]).length : 0;
+        if (part.length && (i === extra.length || part.length >= 300 || size + len > 250000)) { send({ t: 'seed', list: part }); part = []; size = 0; }
+        if (i < extra.length && !dels.has(extra[i].id)) { part.push(extra[i]); size += len; }
+      }
+      sendVoice(); renderAll(true); break;
+    }
+    case 'users':
+      users = m.list; if (vc && !chans.has(vc)) leaveVoice();
+      syncPeers(); renderSide(); renderStage(); break;
+    case 'events': {
+      const fresh = merge(m.list);
+      if (!m.old) for (const e of fresh) if (e.type === 'msg' && e.uid !== uid) notify(e);
+      renderAll(); break;
+    }
+    case 'need':
+      (async () => { for (const id of m.files) { const f = await dbDo('files', 'readonly', (s) => s.get(id)); if (f) putFile(id, f.blob).catch(() => {}); } })(); break;
+    case 'sig': onSig(m.from, m.data); break;
+  }
+}
+function merge(list) {
+  const fresh = [];
+  for (const e of list) {
+    if (evs.has(e.id) || dels.has(e.id)) continue;
+    evs.set(e.id, e); fresh.push(e);
+    if (e.type === 'del') {
+      const t = e.data.target; dels.add(t);
+      const old = evs.get(t); evs.delete(t);
+      dbDo('events', 'readwrite', (s) => s.delete(t));
+      const f = old && old.data.file;
+      if (f && ![...evs.values()].some((x) => x.data.file && x.data.file.id === f.id)) dbDo('files', 'readwrite', (s) => s.delete(f.id));
+    }
+  }
+  const keep = fresh.filter((e) => evs.has(e.id));
+  if (keep.length) dbDo('events', 'readwrite', (s) => { for (const e of keep) s.put(e); });
+  chans.clear();
+  chans.set('t-main', { id: 't-main', kind: 'text', name: '일반' });
+  chans.set('v-main', { id: 'v-main', kind: 'voice', name: '음성방' });
+  const ce = [...evs.values()].filter((e) => e.type === 'chan' || e.type === 'chandel').sort((a, b) => a.ts - b.ts);
+  for (const e of ce) if (e.type === 'chan') chans.set(e.data.cid, { id: e.data.cid, kind: e.data.kind, name: e.data.name });
+  for (const e of ce) if (e.type === 'chandel') chans.delete(e.data.cid);
+  if (!chans.has(curCh)) curCh = [...chans.values()].find((c) => c.kind === 'text')?.id;
+  return keep;
+}
+
+/* ---------- 알림음, 알림 ---------- */
+let ac = null;
+const audioCtx = () => (ac ||= new AudioContext());
+function beep(...freqs) {
+  const c = audioCtx();
+  freqs.forEach((f, i) => {
+    const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + i * 0.09;
+    o.frequency.value = f; g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.16);
+    o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.17);
+  });
+}
+function notify(e) {
+  if (document.hasFocus()) return;
+  if (!deaf) beep(740);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const n = new Notification(e.name, { body: e.data.text.slice(0, 120) || '파일을 보냈습니다', silent: true });
+    n.onclick = () => window.focus();
+  }
+}
+
+/* ---------- 음성 ----------
+   mic: 마이크 원본(크기 측정용), out: 친구에게 나가는 복사본. 감도 문은 복사본을 켜고 끄기만 해서 지연이 없다. */
+const strongReady = () => typeof window.createStrongNoise === 'function';
+async function getMic() {
+  const strong = P.voice === 'strong' && strongReady(), on = P.voice !== 'fast';
+  const c = { echoCancellation: on, noiseSuppression: on && !strong, autoGainControl: on, channelCount: 1 };
+  let m = null;
+  try { m = await navigator.mediaDevices.getUserMedia({ audio: P.mic ? { ...c, deviceId: { exact: P.mic } } : c }); }
+  catch { if (P.mic) try { m = await navigator.mediaDevices.getUserMedia({ audio: c }); } catch {} }
+  if (m && strong) try { const raw = m; m = await window.createStrongNoise(audioCtx(), raw); m.raw = raw; } catch (e) { console.warn('강한 소음 제거', e); toast('강한 소음 제거를 켜지 못해 가공 없이 보냅니다.'); }
+  return m;
+}
+const stopMic = () => { if (mic) for (const t of [...mic.getTracks(), ...(mic.raw ? mic.raw.getTracks() : []), out]) t.stop(); mic = out = null; };
+const GATE = `// 마이크 소리 크기를 약 10ms 마다 알려준다
+registerProcessor('level', class extends AudioWorkletProcessor {
+  constructor() { super(); this.sum = 0; this.n = 0; }
+  process([input]) {
+    const x = input[0];
+    if (x) { for (let i = 0; i < x.length; i++) this.sum += x[i] * x[i]; this.n += x.length; }
+    if (this.n >= sampleRate / 100) { this.port.postMessage(Math.sqrt(this.sum / this.n)); this.sum = this.n = 0; }
+    return true;
+  }
+});
+`;
+let gateFail = false, gateTimer;
+let out = null, micSrc = null, micNode = null, gateReady = null;
+let level = 0, floor = 0.004, openUntil = 0, gateOpen = true;
+const db2 = (x) => Math.max(0, Math.min(100, (20 * Math.log10(x || 1e-6) + 70) * 100 / 60)); // -70~-10dB 를 0~100 으로
+const threshold = () => (P.gate === 'manual' ? 10 ** ((P.gateAt * 0.6 - 70) / 20) : Math.min(0.05, Math.max(0.0035, floor * 3)));
+function onLevel(x) { // 약 10ms 마다
+  level = x;
+  floor = x < floor ? floor * 0.8 + x * 0.2 : floor * 1.0015; // 조용할 때의 소음 크기를 따라간다
+  if (x > threshold()) openUntil = performance.now() + 350;
+  const open = P.gate === 'open' || performance.now() < openUntil;
+  if (open !== gateOpen) { gateOpen = open; applyMute(); }
+}
+async function meter() {
+  clearInterval(gateTimer);
+  if (micSrc) { micSrc.disconnect(); if (micNode.port) micNode.port.onmessage = null; micNode.disconnect(); }
+  micSrc = micNode = null; level = 0; gateOpen = gateFail || P.gate === 'open';
+  if (!mic) return;
+  const m = mic, c = audioCtx();
+  try {
+    gateReady ||= c.audioWorklet.addModule(URL.createObjectURL(new Blob([GATE], { type: 'text/javascript' }))); await gateReady;
+    if (mic !== m) return;
+    micNode = new AudioWorkletNode(c, 'level', { numberOfOutputs: 0 });
+    micNode.port.onmessage = (e) => onLevel(e.data);
+    micSrc = c.createMediaStreamSource(m); micSrc.connect(micNode); c.resume();
+  } catch { // 예비 방식: 타이머로 크기를 잰다
+    try {
+      if (mic !== m) return;
+      micNode = c.createAnalyser(); micNode.fftSize = 1024;
+      micSrc = c.createMediaStreamSource(m); micSrc.connect(micNode); c.resume();
+      const buf = new Float32Array(512), node = micNode;
+      gateTimer = setInterval(() => { node.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; onLevel(Math.sqrt(s / buf.length)); }, 10);
+    } catch (e) { console.warn('감도 측정', e); gateFail = gateOpen = true; }
+  } // 측정이 안 되면 항상 열어 둔다
+  applyMute();
+}
+async function openMic() {
+  mic = await getMic();
+  if (!mic) return false;
+  out = mic.getAudioTracks()[0].clone(); applyMute(); await meter();
+  return true;
+}
+const applyMute = () => { if (out) out.enabled = !mute && !deaf && gateOpen; };
+let joining = false;
+async function joinVoice(ch) {
+  if (vc === ch || joining) return;
+  joining = true;
+  try {
+    if (vc) leaveVoice();
+    if (!mic) {
+      if (!(await openMic())) toast('마이크를 쓸 수 없어 듣기만 가능합니다. 설정에서 마이크를 확인해 주세요.', 6000);
+    }
+    vc = ch; sendVoice(); syncPeers(); beep(520, 780); setHotkey(); openOverlay(); renderAll();
+  } finally { joining = false; }
+}
+function leaveVoice() {
+  if (share) stopShare();
+  for (const p of [...pcs.values()]) closePc(p, true, true);
+  watching.clear(); closePip();
+  vc = null; sendVoice();
+  stopMic(); meter(); setHotkey(); closeOverlay();
+  beep(520, 390); renderAll();
+}
+async function changeMic() {
+  if (!mic) return;
+  stopMic();
+  if (!(await openMic())) return toast('이 마이크를 열 수 없습니다.');
+  for (const p of pcs.values()) if (p.kind === 'voice') { const s = p.pc.getSenders()[0]; if (s) s.replaceTrack(out); }
+}
+function toggleMute() { mute = !mute; if (!mute) deaf = false; applyMute(); applyAllAudio(); sendVoice(); beep(mute ? 390 : 620); renderSide(); }
+async function setHotkey() {
+  if (desktop && !(await desktop.muteKey(vc ? P.key : ''))) toast('음소거 단축키를 다른 프로그램이 쓰고 있습니다. 설정에서 바꿔 주세요.', 6000);
+}
+
+/* ---------- PC끼리 직접 연결 ----------
+   voice: 두 사람당 하나, 양방향. sid 가 작은 쪽이 먼저 건다.
+   out/in: 화면 보내기/받기. 보겠다고 누른 사람에게만 만든다. */
+function newPc(kind, peer, pid) {
+  const pc = new RTCPeerConnection({ iceServers: ice, bundlePolicy: 'max-bundle' });
+  const p = { pid, kind, peer, pc, q: Promise.resolve(), audio: null, stats: {} };
+  pcs.set(pid, p);
+  pc.onicecandidate = (e) => e.candidate && sig(peer, { pid, ice: e.candidate });
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') {
+      closePc(p, true);
+      if (kind === 'in' || kind === 'voice') setTimeout(syncPeers, 2000);
+    }
+    renderSide();
+  };
+  pc.ontrack = (e) => {
+    try { e.receiver.jitterBufferTarget = 0; } catch {} // 쌓아두는 시간을 최소로 (흔들리면 자동으로 늘어난다)
+    if (e.track.kind === 'audio') {
+      const a = new Audio(); a.srcObject = new MediaStream([e.track]); p.audio = a;
+      applyAudio(p); a.play().catch(() => {});
+    } else if (kind === 'in') {
+      const w = watching.get(peer);
+      if (w) { w.stream = new MediaStream([e.track]); if (pip && pip.sid === peer) pip.video.srcObject = w.stream; renderStage(); }
+    }
+  };
+  return p;
+}
+const queue = (p, fn) => { p.q = p.q.then(() => p.pc.signalingState !== 'closed' && fn()).catch((e) => console.warn(p.kind, e)); };
+function applyAudio(p) {
+  if (!p.audio) return;
+  const u = userOf(p.peer);
+  p.audio.volume = ((p.kind === 'in' ? P.svols : P.vols)[u ? u.uid : ''] ?? 100) / 100;
+  p.audio.muted = deaf;
+  if (p.audio.setSinkId) p.audio.setSinkId(P.out).catch(() => {});
+}
+const applyAllAudio = () => { for (const p of pcs.values()) applyAudio(p); };
+function closePc(p, tell, left) {
+  if (!pcs.delete(p.pid)) return;
+  if (tell) sig(p.peer, { pid: p.pid, bye: true, left: !!left });
+  p.pc.close();
+  if (p.audio) p.audio.srcObject = null;
+  if (p.kind === 'in' && watching.has(p.peer)) watching.get(p.peer).stream = null;
+}
+const find = (kind, peer) => [...pcs.values()].find((p) => p.kind === kind && p.peer === peer);
+
+function syncPeers() {
+  if (!vc || !ws) return;
+  const here = new Set(users.filter((u) => u.vc === vc && u.sid !== sid).map((u) => u.sid));
+  for (const p of [...pcs.values()]) {
+    if (here.has(p.peer)) { p.absent = 0; continue; }
+    // 서버만 잠깐 끊긴 경우 통화를 유지하려고 15초 기다린다 (정상 퇴장은 bye 로 바로 정리)
+    p.absent ||= Date.now();
+    if (Date.now() - p.absent > 15000) closePc(p);
+  }
+  for (const s of here) if (sid < s && !find('voice', s)) callVoice(s);
+  for (const [s, w] of watching) {
+    const u = userOf(s);
+    if (here.has(s) && u.share) {
+      w.gone = 0;
+      if (!find('in', s) && Date.now() - (w.asked || 0) > 4000) { w.asked = Date.now(); sig(s, { watch: true, mode: w.mode, fps: P.pip.fps }); }
+    } else { w.gone ||= Date.now(); if (Date.now() - w.gone > 15000 || (u && u.vc && u.vc !== vc)) unwatch(s); }
+  }
+}
+setInterval(syncPeers, 3000);
+
+function addMic(pc) {
+  if (!mic) return;
+  return pc.addTrack(out, mic);
+}
+function callVoice(peer) {
+  const p = newPc('voice', peer, rid());
+  if (!addMic(p.pc)) p.pc.addTransceiver('audio', { direction: 'recvonly' });
+  offer(p, 'voice');
+}
+const offer = (p, kind) => queue(p, async () => { await p.pc.setLocalDescription(); sig(p.peer, { pid: p.pid, kind, sdp: p.pc.localDescription }); });
+
+function onSig(from, d) {
+  if (!d || !vc) return;
+  if ('watch' in d) {
+    const old = find('out', from);
+    if (old) closePc(old);
+    if (d.watch && share) sendScreen(from, d.mode, d.fps);
+    return;
+  }
+  if (d.quality) { const p = find('out', from); if (p) { p.mode = d.quality; p.fps = d.fps; applyQuality(p); } return; }
+  if (d.sdp && d.sdp.type === 'offer') {
+    const kind = d.kind === 'scr' ? 'in' : 'voice';
+    if (kind === 'in' && !watching.has(from)) return sig(from, { pid: d.pid, bye: true });
+    const old = find(kind, from);
+    if (old) closePc(old);
+    const p = newPc(kind, from, d.pid);
+    return queue(p, async () => {
+      await p.pc.setRemoteDescription({ type: 'offer', sdp: kind === 'voice' ? short(d.sdp.sdp) : d.sdp.sdp });
+      if (kind === 'voice') addMic(p.pc);
+      const a = await p.pc.createAnswer();
+      if (kind === 'in') a.sdp = stereo(a.sdp);
+      await p.pc.setLocalDescription(a);
+      sig(from, { pid: p.pid, sdp: p.pc.localDescription });
+    });
+  }
+  const p = pcs.get(d.pid);
+  if (!p || p.peer !== from) return;
+  if (d.sdp) queue(p, async () => {
+    const s = { type: 'answer', sdp: p.kind === 'out' ? startRate(stereo(d.sdp.sdp), p) : short(d.sdp.sdp) };
+    await p.pc.setRemoteDescription(s);
+    if (p.kind === 'out') applyQuality(p);
+  });
+  else if (d.ice) queue(p, () => p.pc.addIceCandidate(d.ice));
+  else if (d.bye) {
+    closePc(p);
+    if (p.kind === 'in' && d.left) unwatch(from);
+    renderStage(); renderSide();
+  }
+}
+/* 음성을 20ms 대신 10ms 단위로 잘라 보내기 */
+const short = (sdp) => sdp.replace(/a=ptime:.*\r\n/g, '').replace(/(a=rtpmap:\d+ opus.*\r\n)/i, '$1a=ptime:10\r\n');
+/* 게임 소리를 스테레오 고음질로 */
+function stereo(sdp) {
+  const m = sdp.match(/a=rtpmap:(\d+) opus/i);
+  return m ? sdp.replace(new RegExp(`a=fmtp:${m[1]} (.*)`), `a=fmtp:${m[1]} $1;stereo=1;sprop-stereo=1;maxaveragebitrate=192000`) : sdp;
+}
+/* 처음부터 선명하게 시작 */
+function startRate(sdp, p) {
+  const kbps = Math.round(target(p).rate * 0.5 / 1000);
+  return sdp.split(/(?=^m=)/m).map((s) => {
+    if (!s.startsWith('m=video')) return s;
+    const pt = s.match(/^m=video \d+ \S+ (\d+)/)[1], extra = `x-google-start-bitrate=${kbps}`;
+    return new RegExp(`a=fmtp:${pt} `).test(s) ? s.replace(new RegExp(`(a=fmtp:${pt} [^\r\n]*)`), `$1;${extra}`)
+      : s.replace(new RegExp(`(a=rtpmap:${pt} [^\r\n]*)`), `$1\r\na=fmtp:${pt} ${extra}`);
+  }).join('');
+}
+
+/* ---------- 화면공유: 보내는 쪽 ---------- */
+const RATE = { '720,30': 4e6, '720,60': 6e6, '1080,30': 8e6, '1080,60': 12e6, '1440,30': 14e6, '1440,60': 20e6 };
+const PIP_H = 540;
+function target(p) {
+  const srcH = share.stream.getVideoTracks()[0].getSettings().height || share.h;
+  if (p.mode === 'full') return { rate: RATE[`${share.h},${share.fps}`] * share.mult, fps: share.fps, scale: Math.max(1, srcH / share.h), active: true };
+  const fps = Math.min(share.fps, p.fps === 30 ? 30 : 60);
+  return { rate: fps > 30 ? 3.5e6 : 2e6, fps, scale: Math.max(1, srcH / PIP_H), active: p.mode !== 'off' };
+}
+function applyQuality(p) {
+  if (!share) return;
+  const s = p.pc.getSenders().find((x) => x.track && x.track.kind === 'video');
+  if (!s) return;
+  const pr = s.getParameters();
+  if (!pr.encodings || !pr.encodings.length) return;
+  const t = target(p);
+  Object.assign(pr.encodings[0], { maxBitrate: t.rate, maxFramerate: t.fps, scaleResolutionDownBy: t.scale, active: t.active });
+  s.setParameters(pr).catch((e) => console.warn('화질 변경', e));
+}
+function sendScreen(peer, mode, fps) {
+  const p = newPc('out', peer, rid());
+  p.mode = mode; p.fps = fps;
+  const t = target(p);
+  for (const track of share.stream.getTracks()) {
+    const v = track.kind === 'video';
+    const tr = p.pc.addTransceiver(track, {
+      direction: 'sendonly', streams: [share.stream],
+      sendEncodings: [v ? { maxBitrate: t.rate, maxFramerate: t.fps, scaleResolutionDownBy: t.scale, active: t.active } : { maxBitrate: 192000 }],
+    });
+    if (v) {
+      const all = RTCRtpSender.getCapabilities('video').codecs;
+      const score = (c) => {
+        const m = c.mimeType.split('/')[1].toUpperCase(), f = c.sdpFmtpLine || '';
+        if (m !== share.codec) return m === 'H264' ? 5 : ['VP8', 'VP9', 'AV1'].includes(m) ? 6 : 9;
+        return m === 'H264' ? (/packetization-mode=1/.test(f) ? 0 : 2) + (/profile-level-id=64/.test(f) ? 0 : 0.5) : 0;
+      };
+      tr.setCodecPreferences([...all].sort((a, b) => score(a) - score(b)));
+    }
+  }
+  offer(p, 'scr');
+}
+const quality = () => (P.q.q || '1080,60').split(',').map(Number);
+const chosen = () => [document.querySelector('[name=sH]:checked').value, document.querySelector('[name=sF]:checked').value].map(Number);
+let picked = null;
+async function openShare() {
+  if (share) return stopShare();
+  picked = null; $('srcs').replaceChildren(); $('srcs').hidden = !desktop;
+  const [h0, f0] = quality();
+  for (const x of document.querySelectorAll('[name=sH]')) x.checked = x.value === String(h0);
+  for (const x of document.querySelectorAll('[name=sF]')) x.checked = x.value === String(f0);
+  $('sA').checked = P.q.a ?? true;
+  shareHint(); $('dShare').showModal();
+  if (!desktop) return;
+  const list = await desktop.sources();
+  $('srcs').replaceChildren(...list.sort((a, b) => b.screen - a.screen).map((s, i) => {
+    const name = s.screen ? `화면 ${list.filter((x) => x.screen).length > 1 ? i + 1 : '전체'}` : s.name;
+    const b = el('button', { type: 'button', title: name }, el('img', { src: s.thumb, alt: '' }), el('span', { textContent: name }));
+    b.onclick = () => { picked = s.id; for (const x of $('srcs').children) x.classList.toggle('sel', x === b); };
+    if (i === 0) { picked = s.id; b.classList.add('sel'); }
+    return b;
+  }));
+}
+function shareHint() {
+  const mb = Math.round(RATE[chosen().join()] * (P.q.b || 1) / 1e6 * 10) / 10;
+  let t = `크게 보는 친구 한 명당 업로드 최대 ${mb}Mbps`;
+  if ($('sA').checked && desktop && desktop.winBuild < 22000) t += '. Windows 10에서는 친구들 목소리가 공유 소리에 섞여 되돌아갈 수 있습니다.';
+  $('sHint').textContent = t;
+}
+async function startShare() {
+  if (desktop && !picked) return toast('공유할 화면을 골라 주세요.');
+  const [h, fps] = chosen(), wantA = $('sA').checked;
+  P.q.q = `${h},${fps}`; P.q.a = wantA; save();
+  $('dShare').close();
+  let stream;
+  try {
+    if (desktop && !(await desktop.pick(picked, wantA))) throw new Error('선택한 창이 사라졌습니다');
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: fps, max: fps }, width: { max: Math.round(h * 16 / 9) }, height: { max: h } },
+      audio: wantA ? { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } : false,
+      systemAudio: 'include',
+    });
+  } catch (e) { return e.name === 'NotAllowedError' && !desktop ? null : toast('화면공유를 시작하지 못했습니다: ' + e.message, 6000); }
+  if (!vc) return stream.getTracks().forEach((t) => t.stop());
+  const v = stream.getVideoTracks()[0], a = stream.getAudioTracks()[0];
+  v.contentHint = fps >= 60 ? 'motion' : 'detail';
+  if (a) { a.contentHint = 'music'; if (desktop && a.getSettings().restrictOwnAudio === false) toast('이 PC에서는 친구들 목소리도 공유 소리에 섞입니다.', 6000); }
+  else if (wantA) toast('소리는 공유되지 않고 화면만 공유됩니다.');
+  share = { stream, h, fps, codec: P.q.c || 'H264', mult: Number(P.q.b || 1), label: `${h}p ${fps}프레임` };
+  v.onended = stopShare;
+  sendVoice(); renderAll();
+}
+function stopShare() {
+  if (!share) return;
+  const s = share; share = null;
+  s.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+  for (const p of [...pcs.values()]) if (p.kind === 'out') closePc(p, true, true);
+  sendVoice(); renderAll();
+}
+
+/* ---------- 화면공유: 보는 쪽 ---------- */
+function watch(s) { if (!watching.has(s)) { watching.set(s, { mode: 'full', stream: null }); syncPeers(); renderStage(); } }
+function unwatch(s) {
+  if (!watching.has(s)) return;
+  if (pip && pip.sid === s) closePip();
+  const p = find('in', s);
+  if (p) { sig(s, { watch: false }); closePc(p); }
+  watching.delete(s); renderStage();
+}
+function setMode(s, mode) {
+  const w = watching.get(s);
+  if (!w || w.mode === mode) return;
+  w.mode = mode; sig(s, { quality: mode, fps: P.pip.fps }); renderStage();
+}
+
+/* ---------- PIP: 게임 위에 뜨는 작은 창 ---------- */
+let pip = null;
+const pipOpts = () => ({ corner: P.pip.corner, size: P.pip.size, op: P.pip.op, bounds: P.pip.bounds });
+async function openPip(s) {
+  if (pip) closePip();
+  const w = watching.get(s);
+  if (!w || !w.stream) return;
+  let win;
+  try {
+    if (desktop) { await desktop.pipPrepare(pipOpts()); win = window.open('about:blank', 'pip'); }
+    else if (window.documentPictureInPicture) win = await documentPictureInPicture.requestWindow({ width: 480, height: 270 });
+    else win = window.open('about:blank', 'pip', 'width=480,height=270');
+  } catch { win = null; }
+  if (!win) return toast('PIP 창을 열지 못했습니다.');
+  const d = win.document, video = d.createElement('video'), tip = d.createElement('div');
+  d.title = '황스코드 PIP';
+  Object.assign(d.documentElement.style, { height: '100%', background: '#000' });
+  Object.assign(d.body.style, { margin: 0, height: '100%', overflow: 'hidden', background: '#000' });
+  Object.assign(video.style, { width: '100%', height: '100%', objectFit: 'contain', display: 'block' });
+  Object.assign(tip.style, { position: 'fixed', inset: 0, display: 'none', placeItems: 'center', textAlign: 'center', border: '3px solid #f2b632', boxSizing: 'border-box', color: '#fff', background: '#000a', font: '14px "Malgun Gothic",sans-serif', userSelect: 'none' });
+  tip.style.setProperty('-webkit-app-region', 'drag');
+  tip.textContent = '끌어서 옮기고 모서리로 크기를 바꾸세요. Ctrl+Shift+L을 누르면 고정됩니다.';
+  video.muted = true; video.autoplay = true; video.srcObject = w.stream;
+  d.body.replaceChildren(video, tip);
+  pip = { sid: s, win, video, tip };
+  const me = pip;
+  video.onresize = () => { if (desktop && video.videoWidth) desktop.pipAspect(video.videoWidth / video.videoHeight); };
+  win.addEventListener('pagehide', () => { if (pip === me) { pip = null; setMode(s, 'full'); } });
+  video.play().catch(() => {});
+  setMode(s, 'pip');
+}
+function closePip() {
+  if (!pip) return;
+  const { win, sid: s } = pip; pip = null;
+  try { win.close(); } catch {}
+  setMode(s, 'full');
+}
+if (desktop) desktop.onPip((type, v) => {
+  if (type === 'bounds') { P.pip.bounds = v; P.pip.corner = 'free'; P.pip.size = 'free'; save(); }
+  if (!pip) return;
+  if (type === 'visible') setMode(pip.sid, v ? 'pip' : 'off');
+  if (type === 'adjust') pip.tip.style.display = v ? 'grid' : 'none';
+});
+
+/* ---------- 게임 위에 말하는 사람 표시 ---------- */
+let over = null;
+async function openOverlay() {
+  if (!desktop || !P.over || over || !vc) return;
+  await desktop.overPrepare(P.overAt);
+  const win = window.open('about:blank', 'overlay');
+  if (!win) return;
+  const box = win.document.createElement('div');
+  Object.assign(win.document.body.style, { margin: 0, overflow: 'hidden', background: 'transparent' });
+  Object.assign(box.style, { display: 'flex', flexDirection: 'column', gap: '4px', alignItems: P.overAt[1] === 'r' ? 'flex-end' : 'flex-start', justifyContent: P.overAt[0] === 'b' ? 'flex-end' : 'flex-start', height: '100vh' });
+  win.document.body.replaceChildren(box);
+  over = { win, box, key: '' };
+}
+function closeOverlay() { if (over) { try { over.win.close(); } catch {} over = null; } }
+function drawOverlay(names) {
+  const key = names.join('\n');
+  if (!over || over.key === key) return;
+  over.key = key;
+  over.box.replaceChildren(...names.map((n) => {
+    const d = over.win.document.createElement('div');
+    Object.assign(d.style, { background: '#07110ee6', color: '#6ff0c8', font: '700 15px "Malgun Gothic",sans-serif', padding: '4px 12px', borderRadius: '6px', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', boxSizing: 'border-box' });
+    d.textContent = n; return d;
+  }));
+}
+
+/* ---------- 채팅 ---------- */
+const putFile = async (id, blob) => {
+  const r = await fetch(`${base}/files/${id}`, { method: 'PUT', headers: { Authorization: 'Bearer ' + token }, body: blob });
+  if (!r.ok) throw new Error('업로드 실패 ' + r.status);
+};
+async function sendFiles(files) {
+  const ch = curCh;
+  for (const f of files) {
+    if (f.size > maxFile) { toast(`${f.name}: 25MB보다 큰 파일은 보낼 수 없습니다.`); continue; }
+    toast(`${f.name} 보내는 중`, 60000);
+    try {
+      const buf = await f.arrayBuffer();
+      const id = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      const blob = new Blob([buf]);
+      await putFile(id, blob);
+      await dbDo('files', 'readwrite', (s) => s.put({ id, blob }));
+      send({ t: 'msg', ch, text: '', file: { id, name: f.name || '붙여넣은 이미지.png', size: f.size, mime: f.type } });
+      toast(`${f.name} 보냈습니다`, 1500);
+    } catch { toast(`${f.name}을(를) 보내지 못했습니다. 연결을 확인하고 다시 시도해 주세요.`); }
+  }
+}
+async function getFile(id) {
+  const c = await dbDo('files', 'readonly', (s) => s.get(id));
+  if (c) return c.blob;
+  const r = await fetch(`${base}/files/${id}`, { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) throw new Error(r.status);
+  const blob = await r.blob();
+  dbDo('files', 'readwrite', (s) => s.put({ id, blob }));
+  return blob;
+}
+const IMG = /^image\/(png|jpeg|gif|webp)$/;
+const urls = new Map();
+const fileUrl = (f) => { if (!urls.has(f.id)) { const p = getFile(f.id).then((b) => URL.createObjectURL(new Blob([b], { type: IMG.test(f.mime) ? f.mime : 'application/octet-stream' }))); p.catch(() => urls.delete(f.id)); urls.set(f.id, p); } return urls.get(f.id); };
+const fsize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB');
+async function download(f) {
+  try { el('a', { href: await fileUrl(f), download: f.name }).click(); }
+  catch { toast('서버와 이 PC에 파일이 남아 있지 않습니다. 보낸 친구가 접속하면 다시 시도해 보세요.', 5000); }
+}
+function fileView(f) {
+  const btn = () => { const b = el('button', { type: 'button', className: 'f', textContent: `${f.name} · ${fsize(f.size)} 받기` }); b.onclick = () => download(f); return b; };
+  if (!IMG.test(f.mime)) return btn();
+  const img = el('img', { alt: f.name });
+  const stick = nearEnd();
+  img.onload = () => { if (stick) toEnd(); };
+  img.onclick = () => {
+    const d = el('dialog', { id: 'view' }, el('img', { src: img.src, alt: f.name }));
+    d.onclick = () => d.close(); d.onclose = () => d.remove(); document.body.append(d); d.showModal();
+  };
+  fileUrl(f).then((u) => { img.src = u; }).catch(() => img.replaceWith(btn()));
+  return img;
+}
+function linkify(text) {
+  return text.split(/(https?:\/\/[^\s<>"]+)/g).map((s, i) => (i % 2 ? el('a', { href: s, target: '_blank', rel: 'noopener noreferrer', textContent: s }) : s));
+}
+const nearEnd = () => { const m = $('msgs'); return m.scrollHeight - m.scrollTop - m.clientHeight < 80; };
+const toEnd = () => { $('msgs').scrollTop = $('msgs').scrollHeight; };
+const inCh = (id) => [...evs.values()].filter((e) => e.type === 'msg' && e.data.ch === id).sort((a, b) => a.ts - b.ts);
+
+function renderMsgs(force) {
+  const c = chans.get(curCh);
+  if (!c) return;
+  const stick = force || nearEnd();
+  $('chHead').textContent = c.name; $('text').placeholder = `${c.name}에 메시지 보내기`;
+  const all = inCh(curCh), out = [];
+  if (all.length > limit) { const b = el('button', { type: 'button', textContent: '이전 대화 더 보기' }); b.onclick = () => { limit += 200; const h = $('msgs').scrollHeight; renderMsgs(); $('msgs').scrollTop = $('msgs').scrollHeight - h; }; out.push(b); }
+  if (!all.length) out.push(el('p', { className: 'empty', textContent: '아직 대화가 없습니다. 첫 메시지를 남겨 보세요.' }));
+  let prev = null;
+  for (const e of all.slice(-limit)) {
+    const first = !prev || prev.uid !== e.uid || e.ts - prev.ts > 5 * 60e3;
+    const n = el('div', { className: 'm' + (first ? ' first' : '') });
+    if (first) n.append(el('div', { className: 'h' }, el('b', { textContent: e.name, className: e.uid === uid ? 'mine' : '' }), el('time', { textContent: new Date(e.ts).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })));
+    if (e.data.text) n.append(el('div', { className: 'b' }, ...linkify(e.data.text)));
+    if (e.data.file) n.append(fileView(e.data.file));
+    if (e.uid === uid) { const x = el('button', { type: 'button', className: 'x', textContent: '삭제' }); x.onclick = () => send({ t: 'del', id: e.id }); n.append(x); }
+    out.push(n); prev = e;
+  }
+  $('msgs').replaceChildren(...out);
+  if (stick) toEnd();
+  if (all.length && document.hasFocus()) { P.read[curCh] = all.at(-1).ts; save(); }
+}
+
+/* ---------- 왼쪽 목록 ---------- */
+function renderSide() {
+  const last = {};
+  for (const e of evs.values()) if (e.type === 'msg' && e.uid !== uid) last[e.data.ch] = Math.max(last[e.data.ch] || 0, e.ts);
+  const list = [];
+  for (const [kind, title] of [['voice', '음성방'], ['text', '채팅방']]) {
+    const add = el('button', { type: 'button', textContent: '＋', title: `${title} 만들기`, ariaLabel: `${title} 만들기` });
+    add.onclick = () => chanDialog(null, kind);
+    list.push(el('div', { className: 'sec' }, title, add));
+    for (const c of chans.values()) {
+      if (c.kind !== kind) continue;
+      const on = kind === 'text' ? c.id === curCh : c.id === vc;
+      const isNew = kind === 'text' && (last[c.id] || 0) > (P.read[c.id] || 0) && !(on && document.hasFocus());
+      const n = users.filter((u) => u.vc === c.id);
+      const go = el('button', { type: 'button', className: 'go' }, el('span', { className: 'nm', textContent: c.name }), kind === 'voice' && n.length > 0 && el('span', { className: 'cnt', textContent: `${n.length}명` }), isNew && el('span', { className: 'new', ariaLabel: '새 메시지' }));
+      if (n.length) go.title = n.map((u) => u.name).join(', ');
+      go.onclick = kind === 'text' ? () => { curCh = c.id; limit = 150; renderMsgs(true); renderSide(); $('text').focus(); } : () => joinVoice(c.id);
+      const ed = el('button', { type: 'button', className: 'ed', textContent: '수정', ariaLabel: `${c.name} 수정` });
+      ed.onclick = () => chanDialog(c);
+      list.push(el('div', { className: `ch ${kind}` + (on ? ' on' : '') }, go, ed));
+    }
+  }
+  $('side').replaceChildren(...list);
+  renderSeats();
+  $('bJoin').hidden = !!vc;
+  for (const id of ['bMute', 'bDeaf', 'bShare', 'bLeave']) $(id).hidden = !vc;
+  $('bShare').textContent = share ? '공유 중지' : '내 화면 공유';
+  $('bMute').textContent = mute ? '마이크 켜기' : '마이크 끄기'; $('bMute').ariaPressed = mute;
+  $('bDeaf').textContent = deaf ? '소리 켜기' : '소리 끄기'; $('bDeaf').ariaPressed = deaf;
+}
+function renderSeats() {
+  const a = document.activeElement; // 음량을 끄는 중에는 다시 그리지 않는다
+  if (a && a.type === 'range' && $('seats').contains(a) && a.matches(':active')) return;
+  const list = vc ? users.filter((u) => u.vc === vc) : users;
+  const seats = list.map((u) => {
+    const me = u.sid === sid, p = vc && !me ? find('voice', u.sid) : null;
+    const wait = vc && !me && (!p || p.pc.connectionState !== 'connected');
+    const st = wait ? '연결 중' : u.deaf ? '소리 꺼짐' : u.mute ? '마이크 꺼짐' : u.share ? '화면 공유 중' : !vc ? (u.vc ? `${chans.get(u.vc)?.name || '음성방'}에서 통화 중` : '접속 중') : me ? '나' : '듣는 중';
+    const n = el('div', { className: 'seat' + (u.mute || u.deaf ? ' off' : '') + (wait ? ' wait' : '') }, el('div', { className: 'who', textContent: u.name, title: u.name }),
+      el('div', { className: 'st' }, el('span', { textContent: st + (me && st !== '나' ? ' (나)' : '') }), p && p.rtt != null && el('span', { className: 'ms', textContent: `${p.rtt}ms`, title: '친구 PC까지 다녀오는 시간' })),
+      vc && !me && volume(P.vols, u, '음량'));
+    n.dataset.sid = u.sid; return n;
+  });
+  for (let i = seats.length; i < 5; i++) {
+    if (i > list.length) { seats.push(el('div', { className: 'seat empty', ariaHidden: 'true' })); continue; }
+    const b = el('button', { type: 'button', className: 'seat empty' }, el('span', { className: 'who', textContent: '빈자리' }), el('span', { className: 'st', textContent: '링크 주소 복사' }));
+    b.onclick = invite; seats.push(b);
+  }
+  $('seats').replaceChildren(...seats);
+}
+async function invite() {
+  try { await navigator.clipboard.writeText(base); toast('링크 주소를 복사했습니다. 비밀번호 4자리는 따로 알려 주세요.', 5000); } catch { toast('복사하지 못했습니다'); }
+}
+function volume(store, u, label) {
+  const r = el('input', { type: 'range', min: 0, max: 100, ariaLabel: `${u.name} ${label}` });
+  r.value = store[u.uid] ?? 100;
+  r.oninput = () => { store[u.uid] = Number(r.value); save(); applyAllAudio(); };
+  return r;
+}
+let chanEdit = null;
+function chanDialog(c, kind) {
+  chanEdit = { c, kind };
+  $('cTitle').textContent = c ? '방 수정' : kind === 'voice' ? '음성방 만들기' : '채팅방 만들기';
+  $('cName').value = c ? c.name : '';
+  $('cDel').hidden = !c || [...chans.values()].filter((x) => x.kind === c.kind).length < 2;
+  $('dChan').showModal();
+}
+
+/* ---------- 공유 화면 영역 ---------- */
+const tiles = new Map();
+function renderStage() {
+  const shares = vc ? users.filter((u) => u.vc === vc && (u.sid === sid ? share : u.share || watching.has(u.sid))) : [];
+  const stick = nearEnd();
+  $('stage').hidden = !shares.length; 
+  const big = shares.some((u) => watching.get(u.sid)?.mode === 'full');
+  $('app').classList.toggle('watch', big); $('app').classList.toggle('slim', shares.length > 0 && !big);
+  if (stick) toEnd();
+  const keep = new Set(shares.map((u) => u.sid));
+  for (const [s, t] of tiles) if (!keep.has(s)) { t.n.remove(); tiles.delete(s); }
+  for (const u of shares) {
+    const w = watching.get(u.sid);
+    const state = u.sid === sid ? 'mine' : !w ? 'idle' : !w.stream ? 'load' : w.mode === 'full' ? 'full' : 'pip' + w.mode;
+    let t = tiles.get(u.sid);
+    if (!t) { t = { n: el('div', { className: 'tile' }) }; tiles.set(u.sid, t); $('stage').append(t.n); }
+    if (t.state === state && t.stream === (w && w.stream)) continue;
+    t.state = state; t.stream = w && w.stream; t.st = el('span', { className: 'st' });
+    const btn = (txt, fn, cls = '') => { const b = el('button', { type: 'button', textContent: txt, className: cls }); b.onclick = fn; return b; };
+    const mid = (txt, ...k) => el('div', { className: 'mid' }, el('div', { textContent: txt }), ...k);
+    let body, ctl = [];
+    const stop = () => btn('그만 보기', () => unwatch(u.sid));
+    if (state === 'mine') { body = mid('내 화면을 공유하고 있습니다'); ctl = [btn('공유 중지', stopShare, 'danger')]; }
+    else if (state === 'idle') body = mid(`${u.name}님이 화면을 공유하고 있습니다 (${u.share})`, btn('화면 보기', () => watch(u.sid), 'primary'));
+    else if (state === 'load') { body = mid('화면을 불러오는 중입니다'); ctl = [stop()]; }
+    else if (state === 'full') {
+      body = el('video', { autoplay: true, muted: true, playsInline: true }); body.srcObject = w.stream; body.play().catch(() => {});
+      body.ondblclick = () => full(t.n);
+      ctl = [el('label', {}, '게임 소리', volume(P.svols, u, '게임 소리')), btn('게임 위에 띄우기', () => openPip(u.sid), 'primary'), btn('전체화면', () => full(t.n)), stop()];
+    } else { body = mid(state === 'pipoff' ? '숨겨 두어서 영상 수신을 멈췄습니다' : '게임 위에 띄워 보고 있습니다', btn('여기서 크게 보기', closePip, 'primary')); ctl = [volume(P.svols, u, '공유 소리'), stop()]; }
+    t.n.replaceChildren(body, el('div', { className: 'bar' }, el('b', { textContent: u.sid === sid ? '내 화면' : `${u.name}의 화면` }), t.st, ...ctl));
+  }
+}
+const full = (n) => (document.fullscreenElement ? document.exitFullscreen() : n.requestFullscreen());
+
+setInterval(async () => { // 실제로 오가는 화질 표시
+  const mine = [];
+  for (const p of [...pcs.values()]) {
+    const rep = await p.pc.getStats().catch(() => null);
+    if (!rep) continue;
+    if (p.kind === 'voice') {
+      for (const s of rep.values()) if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) {
+        p.rtt = Math.max(1, Math.round(s.currentRoundTripTime * 1000));
+        const m = $('seats').querySelector(`[data-sid="${p.peer}"] .ms`); m ? (m.textContent = `${p.rtt}ms`) : renderSeats();
+      }
+      continue;
+    }
+    for (const s of rep.values()) {
+      if (s.kind !== 'video' || (s.type !== 'outbound-rtp' && s.type !== 'inbound-rtp')) continue;
+      const bytes = s.bytesSent ?? s.bytesReceived, o = p.stats;
+      const mbps = o.t ? ((bytes - o.b) * 8 / (s.timestamp - o.t) / 1000).toFixed(1) : '0.0';
+      p.stats = { b: bytes, t: s.timestamp };
+      const codec = rep.get(s.codecId)?.mimeType.split('/')[1] || '';
+      p.info = { w: s.frameWidth, h: s.frameHeight, fps: Math.round(s.framesPerSecond || 0), mbps: Number(mbps), codec, impl: s.encoderImplementation || s.decoderImplementation, hw: s.powerEfficientEncoder ?? s.powerEfficientDecoder, limit: s.qualityLimitationReason };
+      const line = `${s.frameHeight || 0}p ${p.info.fps}프레임, ${mbps}Mbps`;
+      if (p.kind === 'in') { const t = tiles.get(p.peer); if (t && t.st) t.st.textContent = line; }
+      else mine.push(`${userOf(p.peer)?.name || ''} ${p.mode === 'off' ? '쉬는 중' : line + ` · ${codec} ${p.info.hw ? '그래픽카드' : 'CPU'}` + (s.qualityLimitationReason === 'cpu' ? ' · PC 성능 부족' : s.qualityLimitationReason === 'bandwidth' ? ' · 인터넷 속도 부족' : '')}`);
+    }
+  }
+  const t = tiles.get(sid);
+  if (t && t.st) t.st.textContent = mine.join(' / ') || '아직 보는 사람이 없습니다';
+}, 1500);
+
+setInterval(() => { // 말하는 사람 표시
+  if ($('dSet').open) { $('lv').value = db2(level); $('lvAt').textContent = !mic ? '통화에 들어가면 내 목소리 크기가 보입니다' : gateOpen && !mute && !deaf ? '전달되는 중' : '전달 안 됨'; }
+  if (!vc) return;
+  const talk = new Set();
+  if (mic && !mute && !deaf && level > threshold()) talk.add(sid);
+  for (const p of pcs.values()) if (p.kind === 'voice') for (const r of p.pc.getReceivers()) if ((r.getSynchronizationSources()[0]?.audioLevel || 0) > 0.012) talk.add(p.peer);
+  for (const n of $('seats').querySelectorAll('[data-sid]')) n.classList.toggle('talk', talk.has(n.dataset.sid));
+  drawOverlay(document.hasFocus() ? [] : users.filter((u) => u.sid !== sid && talk.has(u.sid)).map((u) => u.name)); // 황스코드를 보고 있을 때는 숨긴다
+}, 120);
+
+function renderAll(force) { renderMsgs(force); renderSide(); renderStage(); }
+
+/* ---------- 설정 창 ---------- */
+async function openSettings() {
+  const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  for (const [id, kind, cur] of [['oMic', 'audioinput', P.mic], ['oOut', 'audiooutput', P.out]]) {
+    $(id).replaceChildren(el('option', { value: '', textContent: '시스템 기본값' }), ...devs.filter((d) => d.kind === kind && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications').map((d, i) => el('option', { value: d.deviceId, textContent: d.label || `장치 ${i + 1}` })));
+    $(id).value = cur; if ($(id).selectedIndex < 0) $(id).value = '';
+  }
+  $('oStrong').disabled = !strongReady(); $('oStrong').textContent = strongReady() ? '강한 소음 제거' : '강한 소음 제거 (준비 중)';
+  $('oVoice').value = P.voice; $('oGate').value = P.gate; $('oGateAt').value = P.gateAt; $('oName').value = P.name;
+  $('sB').value = P.q.b || '1'; $('sC').value = P.q.c || 'H264'; $('oOver').value = P.over ? P.overAt : ''; $('oKey').value = P.key; $('oAuto').checked = P.auto;
+  voiceHint(); $('oCorner').value = P.pip.corner; $('oSize').value = P.pip.size; $('oFps').value = P.pip.fps; $('oOp').value = P.pip.op;
+  $('dSet').showModal();
+}
+$('oMic').onchange = () => { P.mic = $('oMic').value; save(); changeMic(); };
+const VOICE = { fast: '가공 없이 바로 보냅니다. 헤드셋을 쓸 때만 켜세요. 스피커를 쓰면 친구에게 자기 목소리가 되돌아 들립니다.', basic: '선풍기 같은 잡음과 울림을 줄입니다.', strong: '키보드 소리까지 줄입니다. 목소리가 0.1초 안쪽으로 조금 늦게 전달됩니다.' };
+function voiceHint() { $('vHint').textContent = VOICE[P.voice]; $('gateRow').hidden = P.gate !== 'manual'; }
+$('oVoice').onchange = () => { P.voice = $('oVoice').value; P.gate = P.voice === 'fast' ? 'open' : P.gate === 'open' ? 'auto' : P.gate; $('oGate').value = P.gate; save(); voiceHint(); changeMic(); };
+$('oGate').onchange = () => { P.gate = $('oGate').value; save(); voiceHint(); };
+$('oGateAt').oninput = () => { P.gateAt = Number($('oGateAt').value); save(); };
+$('oName').onchange = () => { const n = $('oName').value.trim(); if (!n) return ($('oName').value = P.name); P.name = n; save(); send({ t: 'name', name: n }); };
+$('sB').onchange = () => { P.q.b = $('sB').value; save(); };
+$('sC').onchange = () => { P.q.c = $('sC').value; save(); };
+$('oOver').onchange = async () => { P.over = !!$('oOver').value; if (P.over) P.overAt = $('oOver').value; save(); closeOverlay(); setTimeout(openOverlay, 300); };
+$('oKey').onchange = () => { P.key = $('oKey').value; save(); setHotkey(); };
+$('oAuto').onchange = () => { P.auto = $('oAuto').checked; save(); if (desktop) desktop.autostart(P.auto); };
+if (desktop) {
+  desktop.onMute(() => { if (vc) toggleMute(); });
+  desktop.onUpdate((v) => { $('upText').textContent = `새 버전(${v})이 준비됐습니다`; $('update').hidden = false; });
+}
+$('upGo').onclick = () => { if (!vc || confirm('통화가 끊깁니다. 지금 다시 시작할까요?')) desktop.install(); };
+$('upNo').onclick = () => { $('update').hidden = true; };
+$('oOut').onchange = () => { P.out = $('oOut').value; save(); applyAllAudio(); };
+for (const id of ['oCorner', 'oSize', 'oFps', 'oOp']) $(id).oninput = () => {
+  Object.assign(P.pip, { corner: $('oCorner').value, size: $('oSize').value, fps: Number($('oFps').value), op: Number($('oOp').value) }); save();
+  if (desktop) desktop.pipSet(pipOpts());
+  if (id === 'oFps' && pip) { const w = watching.get(pip.sid); sig(pip.sid, { quality: w.mode, fps: P.pip.fps }); }
+};
+$('oInvite').onclick = invite;
+$('oOut2').onclick = () => { if (vc) leaveVoice(); wantOnline = false; P.pass = ''; save(); if (ws) ws.close(); location.reload(); };
+
+/* ---------- 버튼 연결 ---------- */
+document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); b.closest('dialog').close(); }; });
+$('loginForm').onsubmit = (e) => { e.preventDefault(); if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); login(); };
+$('inCode').oninput = () => { $('inCode').value = $('inCode').value.replace(/\D/g, ''); };
+$('again').onclick = () => { wantOnline = false; if (ws) ws.close(); $('login').classList.remove('busy'); status(''); };
+$('bJoin').onclick = () => joinVoice([...chans.values()].find((c) => c.kind === 'voice').id);
+$('bMute').onclick = toggleMute;
+$('bDeaf').onclick = () => { deaf = !deaf; applyMute(); applyAllAudio(); sendVoice(); renderSide(); };
+$('bLeave').onclick = leaveVoice;
+$('bShare').onclick = openShare;
+$('bSet').onclick = openSettings;
+$('sGo').onclick = startShare;
+for (const x of document.querySelectorAll('[name=sH],[name=sF],#sA')) x.onchange = shareHint;
+$('chanForm').onsubmit = (e) => { e.preventDefault(); send({ t: 'chan', cid: chanEdit.c ? chanEdit.c.id : undefined, kind: chanEdit.kind, name: $('cName').value }); $('dChan').close(); };
+$('cDel').onclick = () => { if (confirm(`"${chanEdit.c.name}" 방을 삭제할까요? 되돌릴 수 없습니다.`)) { send({ t: 'chandel', cid: chanEdit.c.id }); $('dChan').close(); } };
+const grow = () => { const t = $('text'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+$('text').oninput = grow;
+$('text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('composer').requestSubmit(); } };
+$('composer').onsubmit = (e) => {
+  e.preventDefault();
+  const v = $('text').value.trim();
+  if (!v) return;
+  if (!ws || ws.readyState !== 1) return toast('서버에 다시 연결된 뒤 보낼 수 있습니다.');
+  send({ t: 'msg', ch: curCh, text: v }); $('text').value = ''; grow(); toEnd();
+};
+$('bFile').onclick = () => $('file').click();
+$('file').onchange = () => { sendFiles([...$('file').files]); $('file').value = ''; };
+$('text').onpaste = (e) => { if (e.clipboardData.files.length) { e.preventDefault(); sendFiles([...e.clipboardData.files]); } };
+document.ondragover = (e) => e.preventDefault();
+document.ondrop = (e) => { e.preventDefault(); if (!$('app').hidden && e.dataTransfer.files.length) sendFiles([...e.dataTransfer.files]); };
+window.onfocus = () => { if (!$('app').hidden) { renderMsgs(); renderSide(); } };
+window.addEventListener('pagehide', () => { for (const p of [...pcs.values()]) closePc(p, true, true); send({ t: 'bye' }); if (ws) ws.close(); if (pip) pip.win.close(); closeOverlay(); });
+
+$('inUrl').value = P.url || (location.protocol.startsWith('http') ? location.origin : '');
+for (const n of document.querySelectorAll('.pc')) n.hidden = !desktop;
+$('inName').value = P.name; $('inAuto').checked = P.auto;
+if (P.url && P.pass && P.name) enter();

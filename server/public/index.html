@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: blob: 'wasm-unsafe-eval'; style-src 'self' file:; font-src 'self' file:; img-src 'self' file: blob: data:; media-src blob: mediastream:; connect-src 'self' https: wss: http: ws:; base-uri 'none'; form-action 'none'">
+<title>황스코드</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="login">
+  <div id="brand" aria-hidden="true"><div class="name">황스<br>코드</div><div class="five"><i></i><i></i><i></i><i></i><i></i></div></div>
+  <form id="loginForm">
+    <h1>빈자리에 앉기</h1>
+    <label>링크 주소<input id="inUrl" autocomplete="off" spellcheck="false" placeholder="https://이름.onrender.com" required></label>
+    <label>비밀번호 4자리<input id="inCode" type="password" inputmode="numeric" maxlength="4" pattern="\d{4}" title="숫자 4자리" autocomplete="off" required></label>
+    <label>닉네임<input id="inName" maxlength="20" autocomplete="off" required></label>
+    <label class="check pc"><input type="checkbox" id="inAuto"> PC를 켤 때 조용히 실행</label>
+    <button class="primary" id="loginBtn">들어가기</button>
+    <p id="loginMsg" role="status"></p>
+  </form>
+  <div id="busy"><p id="busyMsg" role="status"></p><button id="again">주소 다시 입력</button></div>
+</main>
+
+<div id="app" hidden>
+  <nav aria-label="방 목록"><div class="logo">황스코드</div><div id="side"></div>
+    <div id="update" hidden><p id="upText"></p><div class="row"><button class="primary" id="upGo">다시 시작</button><button id="upNo">나중에</button></div></div>
+  </nav>
+  <div id="stage" hidden></div>
+  <section id="seats" aria-label="자리"></section>
+  <div id="ctl" role="group" aria-label="통화 조작">
+    <button id="bJoin" class="primary">통화 들어가기</button>
+    <button id="bMute" aria-pressed="false">마이크 끄기</button>
+    <button id="bDeaf" aria-pressed="false">소리 끄기</button>
+    <button id="bShare">내 화면 공유</button>
+    <button id="bSet">설정</button>
+    <button id="bLeave" class="leave">통화 나가기</button>
+  </div>
+  <section id="chat" aria-label="채팅">
+    <div id="net" role="status" hidden></div>
+    <h2 id="chHead"></h2>
+    <div id="msgs"></div>
+    <form id="composer">
+      <button type="button" id="bFile" title="파일 보내기 (25MB까지)" aria-label="파일 보내기">＋</button>
+      <textarea id="text" rows="1" maxlength="4000" aria-label="메시지"></textarea>
+      <button class="primary">보내기</button>
+      <input type="file" id="file" multiple hidden>
+    </form>
+  </section>
+</div>
+
+<dialog id="dShare">
+  <h2 class="big">내 화면 공유</h2>
+  <div id="srcs"></div>
+  <h3>화질</h3>
+  <div class="pick three">
+    <label><input type="radio" name="sH" value="720"><span><b>HD</b>720p, 가벼움</span></label>
+    <label><input type="radio" name="sH" value="1080"><span><b>FHD</b>1080p, 추천</span></label>
+    <label><input type="radio" name="sH" value="1440"><span><b>QHD</b>1440p, 가장 선명함</span></label>
+  </div>
+  <div class="pick two">
+    <label><input type="radio" name="sF" value="60"><span>60프레임, 게임용</span></label>
+    <label><input type="radio" name="sF" value="30"><span>30프레임, 문서와 영상용</span></label>
+  </div>
+  <label class="check"><input type="checkbox" id="sA" checked> 게임 소리도 함께 보내기</label>
+  <div class="foot"><p class="hint" id="sHint"></p><button data-close>취소</button><button class="primary" id="sGo">공유 시작</button></div>
+</dialog>
+
+<dialog id="dSet">
+  <h2 class="big">설정</h2>
+  <h3>내 목소리</h3>
+  <div class="fields">
+    <label>닉네임<input id="oName" maxlength="20" autocomplete="off"></label>
+    <label>음성 모드<select id="oVoice"><option value="fast">빠른 음성</option><option value="basic">기본</option><option value="strong" id="oStrong">강한 소음 제거</option></select></label>
+    <label>마이크<select id="oMic"></select></label>
+    <label>스피커<select id="oOut"></select></label>
+    <label>입력 감도<select id="oGate"><option value="auto">자동</option><option value="manual">직접 조절</option><option value="open">항상 열기</option></select></label>
+    <label class="pc">음소거 단축키<select id="oKey"><option value="Control+Shift+M">Ctrl+Shift+M</option><option value="Alt+M">Alt+M</option><option value="F9">F9</option><option value="">쓰지 않음</option></select></label>
+  </div>
+  <p class="hint" id="vHint"></p>
+  <div class="lv"><meter id="lv" min="0" max="100" aria-label="내 목소리 크기"></meter><span id="lvAt"></span></div>
+  <label id="gateRow">이보다 큰 소리만 보내기<input type="range" id="oGateAt" min="0" max="100"></label>
+
+  <h3>게임 위 작은 화면 (PIP)</h3>
+  <div class="fields">
+    <label class="pc">위치<select id="oCorner"><option value="tr">오른쪽 위</option><option value="tl">왼쪽 위</option><option value="br">오른쪽 아래</option><option value="bl">왼쪽 아래</option><option value="free">직접 옮긴 자리</option></select></label>
+    <label class="pc">크기<select id="oSize"><option value="360">작게</option><option value="480">보통</option><option value="640">크게</option><option value="free">직접 맞춘 크기</option></select></label>
+    <label>프레임<select id="oFps"><option value="60">60프레임</option><option value="30">30프레임 (부하 줄이기)</option></select></label>
+    <label class="pc">불투명도<input type="range" id="oOp" min="30" max="100" step="5"></label>
+    <label class="pc">말하는 사람 이름<select id="oOver"><option value="tl">왼쪽 위에 표시</option><option value="tr">오른쪽 위에 표시</option><option value="bl">왼쪽 아래에 표시</option><option value="br">오른쪽 아래에 표시</option><option value="">표시하지 않음</option></select></label>
+  </div>
+  <p class="hint pc">Ctrl+Shift+P 숨기기/보이기, Ctrl+Shift+L 위치와 크기 직접 조절</p>
+
+  <h3>화면 보내기</h3>
+  <div class="fields">
+    <label>전송량<select id="sB"><option value="0.6">절약 (업로드가 느릴 때)</option><option value="1">보통</option><option value="1.5">고화질</option></select></label>
+    <label>압축 방식<select id="sC"><option value="H264">H.264 (추천)</option><option value="AV1">AV1 (최신 그래픽카드)</option><option value="VP9">VP9</option><option value="VP8">VP8 (호환용)</option></select></label>
+  </div>
+  <p class="hint">다음 공유부터 적용됩니다.</p>
+
+  <h3>앱</h3>
+  <label class="check pc"><input type="checkbox" id="oAuto"> PC를 켤 때 조용히 실행</label>
+  <div class="foot"><button id="oInvite">링크 주소 복사</button><button id="oOut2" class="danger">이 서버에서 나가기</button><span class="gap"></span><button class="primary" data-close>닫기</button></div>
+</dialog>
+
+<dialog id="dChan">
+  <form id="chanForm">
+    <h2 id="cTitle"></h2>
+    <label>방 이름<input id="cName" maxlength="30" autocomplete="off" required></label>
+    <div class="foot"><button type="button" id="cDel" class="danger">방 삭제</button><span class="gap"></span><button type="button" data-close>취소</button><button class="primary">저장</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+<script src="strong-noise.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

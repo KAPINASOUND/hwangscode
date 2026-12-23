@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: hwangscode
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      # 친구들과 나눠 쓸 숫자 4자리 비밀번호 (Render 화면에서 직접 입력. 여기에 적지 마세요)
+      - key: INVITE_CODE
+        sync: false
+      # 채팅 기록 위조 방지용 키 (자동 생성, 바꾸지 마세요)
+      - key: SERVER_SECRET
+        generateValue: true
