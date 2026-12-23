@@ -17,6 +17,25 @@ const PUB = path.join(__dirname, 'server', 'public');
 const PAGE_URL = 'hwangs://app/index.html';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff': 'font/woff' };
 protocol.registerSchemesAsPrivileged([{ scheme: 'hwangs', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+/* 통화 중에는 게임이 CPU 를 다 써도 목소리가 밀리지 않게 황스코드의 순서를 앞당긴다. 통화가 끝나면 되돌린다.
+   크로미움이 스스로 순위를 되돌리거나 새 프로세스를 만들 수 있어 3초마다 다시 본다. 그래픽 쪽은 원래 순위가 높아 손대지 않는다 */
+let boosting = null;
+const boosted = new Map(); // pid -> 원래 순위
+function boostCall(on) {
+  clearInterval(boosting); boosting = null;
+  if (process.platform !== 'win32') return;
+  const { PRIORITY_HIGH } = os.constants.priority;
+  if (!on) {
+    for (const [pid, was] of boosted) try { if (os.getPriority(pid) === PRIORITY_HIGH) os.setPriority(pid, was); } catch {}
+    return boosted.clear();
+  }
+  const lift = () => {
+    const live = app.getAppMetrics().filter((m) => ['Browser', 'Tab', 'Utility'].includes(m.type)).map((m) => m.pid);
+    for (const pid of boosted.keys()) if (!live.includes(pid)) boosted.delete(pid);
+    for (const pid of live) try { const was = os.getPriority(pid); if (was !== PRIORITY_HIGH) { os.setPriority(pid, PRIORITY_HIGH); if (!boosted.has(pid)) boosted.set(pid, was); } } catch {}
+  };
+  lift(); boosting = setInterval(lift, 3000);
+}
 let win, tray, quitting = false, sources = new Map(), sounds = new Set(), picked = null;
 const build = Number(os.release().split('.')[2]) || 0;
 /* 화면 공유의 "출력 소리만": 소리를 내는 프로그램을 지켜보다가 하나씩 따로 잡는다 (Windows 11).
@@ -222,6 +241,7 @@ app.whenReady().then(() => {
     sources = new Map(list.map((s) => [s.id, s]));
     return list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL(), screen: s.id.startsWith('screen:') }));
   });
+  ipcMain.on('in-call', (e, on) => { if (fromApp(e)) boostCall(!!on); });
   ipcMain.handle('pip-prepare', (e, o) => { if (fromApp(e)) readOpt(o); });
   ipcMain.on('pip-set', (e, o) => {
     if (!fromApp(e)) return;

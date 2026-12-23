@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('hwangsApp', {
   pipAspect: (a) => ipcRenderer.send('pip-aspect', a),
   overPrepare: (corner) => ipcRenderer.invoke('over-prepare', corner),
   muteKey: (key) => ipcRenderer.invoke('mute-key', key),
+  inCall: (on) => ipcRenderer.send('in-call', on),
   onMute: (fn) => ipcRenderer.on('mute', () => fn()),
   autostart: (on) => ipcRenderer.send('autostart', on),
   onUpdate: (fn) => ipcRenderer.on('update', (_e, v) => fn(v)),
