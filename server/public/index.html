@@ -86,25 +86,29 @@
 
     <section data-pane="voice">
       <h3>음성</h3>
-      <div class="set"><div class="t"><b>마이크</b></div><div class="v"><select id="oMic" aria-label="마이크"></select>
-        <div class="lv"><meter id="lv" min="0" max="100" aria-label="내 목소리 크기"></meter><span id="lvAt"></span></div></div></div>
+      <div class="set"><div class="t"><b>마이크</b></div><div class="v"><select id="oMic" aria-label="마이크"></select></div></div>
       <div class="set"><div class="t"><b>스피커</b></div><div class="v"><select id="oOut" aria-label="스피커"></select></div></div>
       <div class="set"><div class="t"><b>음성 모드</b></div><div class="v"><select id="oVoice" hidden><option value="fast">빠른 음성</option><option value="basic">기본</option><option value="strong" id="oStrong">강한 소음 제거</option></select><div class="seg" data-for="oVoice" role="group" aria-label="음성 모드"></div><p class="hint" id="vHint"></p></div></div>
-      <div class="set"><div class="t"><b>입력 감도</b></div><div class="v"><select id="oGate" hidden><option value="auto">자동</option><option value="manual">직접 조절</option><option value="open">항상 열기</option></select><div class="seg" data-for="oGate" role="group" aria-label="입력 감도"></div>
-        <label id="gateRow">이보다 큰 소리만 보내기<input type="range" id="oGateAt" min="0" max="100"></label></div></div>
+      <div class="set"><div class="t"><b>입력 감도</b></div><div class="v"><select id="oGate" hidden><option value="auto">자동</option><option value="manual">직접 조절</option></select><div class="seg" data-for="oGate" role="group" aria-label="입력 감도"></div>
+        <div id="gateRow">
+          <p class="hint">흰 막대보다 큰 소리만 친구에게 들립니다.</p>
+          <div class="gate"><meter id="lv" min="0" max="100" aria-label="내 목소리 크기"></meter><input type="range" id="oGateAt" min="0" max="100" aria-label="이보다 큰 소리만 보내기"></div>
+          <div class="hear"><button type="button" id="oHear" aria-pressed="false">내 목소리 듣기</button><span class="hint" id="lvAt"></span></div>
+        </div></div></div>
       <div class="set pc"><div class="t"><b>음소거 단축키</b></div><div class="v"><select id="oKey" hidden><option value="Control+Shift+M">Ctrl+Shift+M</option><option value="Alt+M">Alt+M</option><option value="F9">F9</option><option value="">쓰지 않음</option></select><div class="seg" data-for="oKey" role="group" aria-label="음소거 단축키"></div></div></div>
     </section>
 
     <section data-pane="pip">
-      <h3>게임 위 작은 화면 (PIP)</h3>
+      <h3>PIP</h3>
       <div class="pair pc">
-        <div><b>작은 화면 위치</b><select id="oCorner" hidden><option value="tl">왼쪽 위</option><option value="tr">오른쪽 위</option><option value="bl">왼쪽 아래</option><option value="br">오른쪽 아래</option><option value="free">직접 옮긴 자리</option></select><div class="spot" data-for="oCorner" role="group" aria-label="작은 화면 위치"></div></div>
+        <div><b>PIP가 처음 열리는 위치</b><select id="oCorner" hidden><option value="tl">왼쪽 위</option><option value="tr">오른쪽 위</option><option value="bl">왼쪽 아래</option><option value="br">오른쪽 아래</option></select><div class="spot" data-for="oCorner" role="group" aria-label="PIP가 처음 열리는 위치"></div></div>
         <div><b>말하는 사람 이름 위치</b><select id="oOver" hidden><option value="tl">왼쪽 위</option><option value="tr">오른쪽 위</option><option value="bl">왼쪽 아래</option><option value="br">오른쪽 아래</option><option value="">표시하지 않음</option></select><div class="spot tag" data-for="oOver" role="group" aria-label="말하는 사람 이름 위치"></div></div>
       </div>
       <div class="set pc"><div class="t"><b>크기</b></div><div class="v"><select id="oSize" hidden><option value="360">작게</option><option value="480">보통</option><option value="640">크게</option><option value="free">직접 맞춘 크기</option></select><div class="seg" data-for="oSize" role="group" aria-label="크기"></div></div></div>
       <div class="set"><div class="t"><b>프레임</b></div><div class="v"><select id="oFps" hidden><option value="60">60프레임</option><option value="30">30프레임, 가벼움</option></select><div class="seg" data-for="oFps" role="group" aria-label="프레임"></div></div></div>
       <div class="set pc"><div class="t"><b>불투명도</b></div><div class="v"><input type="range" id="oOp" min="30" max="100" step="5" aria-label="불투명도"></div></div>
-      <p class="hint pc"><kbd>Ctrl+Shift+P</kbd> 숨기기/보이기 &nbsp; <kbd>Ctrl+Shift+L</kbd> 위치와 크기 직접 조절</p>
+      <p class="hint pc">끌면 옮겨지고, 테두리를 잡으면 크기가 바뀝니다. 더블클릭하면 전체화면, 다시 더블클릭하면 PIP로 돌아옵니다.</p>
+      <p class="hint pc"><kbd>Ctrl+Shift+P</kbd> 숨기기/보이기 &nbsp; <kbd>Ctrl+Shift+L</kbd> 고정 (클릭이 뒤로 통과)</p>
     </section>
 
     <section data-pane="share">

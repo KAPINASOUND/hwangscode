@@ -18,6 +18,8 @@ function toast(t, ms = 3500) {
 const P = Object.assign({ secret: rid() + rid(), name: '', pic: '', url: '', pass: '', mic: '', out: '', voice: 'basic', gate: 'auto', gateAt: 35, over: true, overAt: 'tl', key: 'Control+Shift+M', auto: true, cols: {}, vols: {}, svols: {}, read: {}, q: {} },
   (() => { try { return JSON.parse(localStorage.hwangs || '{}'); } catch { return {}; } })());
 P.pip = Object.assign({ corner: 'tr', size: '480', fps: 60, op: 100, bounds: null }, P.pip);
+if (P.pip.corner === 'free') P.pip.corner = 'tr'; // 예전 버전에서 직접 옮긴 자리
+if (P.gate !== 'manual') P.gate = 'auto'; // 예전 버전의 "항상 열기"는 없앴다
 const save = () => { try { localStorage.hwangs = JSON.stringify(P); } catch {} };
 save();
 
@@ -117,7 +119,7 @@ function onServer(m) {
     }
     case 'users':
       users = m.list; if (vc && !chans.has(vc)) leaveVoice();
-      syncPeers(); renderSide(); renderStage(); break;
+      syncPeers(); roomCheck(); renderSide(); renderStage(); break;
     case 'events': {
       const fresh = merge(m.list);
       if (!m.old) for (const e of fresh) if (e.type === 'msg' && e.uid !== uid) notify(e);
@@ -156,15 +158,58 @@ function merge(list) {
 }
 
 /* ---------- 알림음, 알림 ---------- */
-let ac = null;
+let ac = null, oc = null; // ac: 마이크 처리, oc: 스피커로 나가는 소리(알림음, 100% 넘게 키운 목소리)
 const audioCtx = () => (ac ||= new AudioContext());
+function outCtx() {
+  if (!oc) { oc = new AudioContext({ latencyHint: 'interactive' }); setSpeaker(); }
+  if (oc.state === 'suspended') oc.resume().catch(() => {});
+  return oc;
+}
+function setSpeaker() { if (oc && oc.setSinkId) oc.setSinkId(P.out).catch(() => {}); }
 function beep(...freqs) {
-  const c = audioCtx();
+  const c = outCtx();
   freqs.forEach((f, i) => {
     const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + i * 0.09;
     o.frequency.value = f; g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.16);
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.17);
   });
+}
+/* 알림음: 겹치면 차례로 낸다 */
+const SOUND = {
+  join: [523, 784], leave: [784, 523],            // 음성방에 들어옴 / 나감
+  live: [523, 659, 784, 1047],                    // 방송 시작
+  viewIn: [988, 1319], viewOut: [1319, 988],      // 내 방송에 들어옴 / 나감
+};
+let soundAt = 0;
+function sound(name) {
+  if (deaf) return;
+  const now = performance.now(), at = Math.max(now, soundAt), len = SOUND[name].length * 90 + 160;
+  if (at - now > 1500) return; // 한꺼번에 몰리면 줄인다
+  soundAt = at + len;
+  setTimeout(() => beep(...SOUND[name]), at - now);
+}
+/* 내가 있는 음성방의 변화. 서버만 잠깐 끊긴 친구는 나간 것으로 치지 않는다 */
+let roomOf = null;
+const inRoom = new Set(), live = new Set(), viewers = new Set(); // viewers: 내 방송을 보는 친구
+function roomCheck() {
+  if (!vc) { roomOf = null; inRoom.clear(); live.clear(); return; }
+  const here = users.filter((u) => u.vc === vc && u.sid !== sid), quiet = roomOf !== vc; // 막 들어왔을 때 이미 있던 친구는 소리 없이
+  if (quiet) { roomOf = vc; inRoom.clear(); live.clear(); }
+  for (const u of here) {
+    if (!inRoom.has(u.sid)) { inRoom.add(u.sid); if (!quiet) sound('join'); }
+    if (!u.share) live.delete(u.sid);
+    else if (!live.has(u.sid)) { live.add(u.sid); if (!quiet) sound('live'); }
+  }
+  for (const s of [...inRoom]) {
+    if (here.some((u) => u.sid === s)) continue;
+    const u = userOf(s);
+    if (find('voice', s) && !(u && u.vc)) continue; // 목소리 연결이 살아 있으면 돌아올 때까지 기다린다
+    inRoom.delete(s); live.delete(s); sound('leave');
+  }
+}
+function viewer(s, on) {
+  if (on && share && !viewers.has(s)) { viewers.add(s); sound('viewIn'); }
+  if (!on && viewers.delete(s) && share) sound('viewOut');
 }
 function notify(e) {
   if (document.hasFocus()) return;
@@ -208,13 +253,13 @@ function onLevel(x) { // 약 10ms 마다
   level = x;
   floor = x < floor ? floor * 0.8 + x * 0.2 : floor * 1.0015; // 조용할 때의 소음 크기를 따라간다
   if (x > threshold()) openUntil = performance.now() + 350;
-  const open = P.gate === 'open' || performance.now() < openUntil;
+  const open = performance.now() < openUntil;
   if (open !== gateOpen) { gateOpen = open; applyMute(); }
 }
 async function meter() {
   clearInterval(gateTimer);
   if (micSrc) { micSrc.disconnect(); if (micNode.port) micNode.port.onmessage = null; micNode.disconnect(); }
-  micSrc = micNode = null; level = 0; gateOpen = gateFail || P.gate === 'open';
+  micSrc = micNode = null; level = 0; gateOpen = gateFail;
   if (!mic) return;
   const m = mic, c = audioCtx();
   try {
@@ -240,7 +285,22 @@ async function openMic() {
   out = mic.getAudioTracks()[0].clone(); applyMute(); await meter();
   return true;
 }
-const applyMute = () => { if (out) out.enabled = !mute && !deaf && gateOpen; };
+const applyMute = () => { if (out) out.enabled = !mute && !deaf && gateOpen; if (mon) mon.track.enabled = gateOpen; };
+/* 내 목소리 듣기: 친구에게 나가는 것과 같은 소리(소음 제거, 감도 적용)를 내 스피커로 들려 준다. 통화 밖에서도 된다 */
+let mon = null, hearing = false;
+function monitor(on) {
+  if (mon) { mon.src.disconnect(); mon.track.stop(); mon = null; }
+  if (!on || !mic) return;
+  const track = mic.getAudioTracks()[0].clone(), src = outCtx().createMediaStreamSource(new MediaStream([track]));
+  src.connect(outCtx().destination); mon = { track, src }; applyMute();
+}
+async function hear(on) {
+  if (on === hearing) return;
+  hearing = on; $('oHear').ariaPressed = String(on); $('oHear').textContent = on ? '그만 듣기' : '내 목소리 듣기';
+  if (on && !mic && !(await openMic())) { hear(false); return toast('마이크를 열 수 없습니다. 위에서 다른 마이크를 골라 보세요.'); }
+  monitor(hearing);
+  if (!hearing && !vc && !joining) { stopMic(); meter(); } // 통화 중이 아니면 마이크를 다시 끈다
+}
 let joining = false;
 async function joinVoice(ch) {
   if (vc === ch || joining) return;
@@ -250,21 +310,22 @@ async function joinVoice(ch) {
     if (!mic) {
       if (!(await openMic())) toast('마이크를 쓸 수 없어 듣기만 가능합니다. 설정에서 마이크를 확인해 주세요.', 6000);
     }
-    vc = ch; sendVoice(); syncPeers(); beep(520, 780); setHotkey(); openOverlay(); renderAll();
+    vc = ch; roomCheck(); sendVoice(); syncPeers(); beep(520, 780); setHotkey(); openOverlay(); renderAll();
   } finally { joining = false; }
 }
 function leaveVoice() {
   if (share) stopShare();
   for (const p of [...pcs.values()]) closePc(p, true, true);
   watching.clear(); closePip();
-  vc = null; sendVoice();
+  vc = null; hear(false); roomCheck(); sendVoice();
   stopMic(); meter(); setHotkey(); closeOverlay();
   beep(520, 390); renderAll();
 }
 async function changeMic() {
   if (!mic) return;
   stopMic();
-  if (!(await openMic())) return toast('이 마이크를 열 수 없습니다.');
+  if (!(await openMic())) { hear(false); return toast('이 마이크를 열 수 없습니다.'); }
+  monitor(hearing);
   for (const p of pcs.values()) if (p.kind === 'voice') { const s = p.pc.getSenders()[0]; if (s) s.replaceTrack(out); }
 }
 function toggleMute() { mute = deaf ? false : !mute; if (!mute) deaf = false; applyMute(); applyAllAudio(); sendVoice(); beep(mute ? 390 : 620); renderSide(); }
@@ -304,15 +365,27 @@ const queue = (p, fn) => { p.q = p.q.then(() => p.pc.signalingState !== 'closed'
 function applyAudio(p) {
   if (!p.audio) return;
   const u = userOf(p.peer);
-  p.audio.volume = ((p.kind === 'in' ? P.svols : P.vols)[u ? u.uid : ''] ?? 100) / 100;
-  p.audio.muted = deaf;
+  const v = ((p.kind === 'in' ? P.svols : P.vols)[u ? u.uid : ''] ?? 100) / 100;
+  if (v > 1) try { // 100% 위로는 증폭기를 거친다. 갑자기 큰 소리는 눌러서 찢어지지 않게 한다
+    if (!p.boost) {
+      const c = outCtx(), src = c.createMediaStreamSource(p.audio.srcObject), gain = c.createGain(), lim = c.createDynamicsCompressor(), trim = c.createGain();
+      lim.threshold.value = -6; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
+      trim.gain.value = 1 / 1.4; // 압축기가 저절로 1.4배 키우는 만큼 되돌려, 300%가 정말 3배가 되게 한다
+      src.connect(gain).connect(lim).connect(trim).connect(c.destination); p.boost = { src, gain, lim, trim };
+    }
+    p.boost.gain.gain.value = deaf ? 0 : v;
+  } catch (e) { console.warn('음량 증폭', e); unboost(p); }
+  else unboost(p);
+  p.audio.volume = Math.min(1, v);
+  p.audio.muted = deaf || !!p.boost; // 증폭 중에는 원래 재생을 끈다
   if (p.audio.setSinkId) p.audio.setSinkId(P.out).catch(() => {});
 }
+function unboost(p) { if (p.boost) { p.boost.src.disconnect(); p.boost.gain.disconnect(); p.boost.lim.disconnect(); p.boost.trim.disconnect(); p.boost = null; } }
 const applyAllAudio = () => { for (const p of pcs.values()) applyAudio(p); };
 function closePc(p, tell, left) {
   if (!pcs.delete(p.pid)) return;
   if (tell) sig(p.peer, { pid: p.pid, bye: true, left: !!left });
-  p.pc.close();
+  p.pc.close(); unboost(p);
   if (p.audio) p.audio.srcObject = null;
   if (p.kind === 'in' && watching.has(p.peer)) watching.get(p.peer).stream = null;
 }
@@ -325,14 +398,15 @@ function syncPeers() {
     if (here.has(p.peer)) { p.absent = 0; continue; }
     // 서버만 잠깐 끊긴 경우 통화를 유지하려고 15초 기다린다 (정상 퇴장은 bye 로 바로 정리)
     p.absent ||= Date.now();
-    if (Date.now() - p.absent > 15000) closePc(p);
+    if (Date.now() - p.absent > 15000) { closePc(p); if (p.kind === 'out') viewers.delete(p.peer); }
   }
+  roomCheck();
   for (const s of here) if (sid < s && !find('voice', s)) callVoice(s);
   for (const [s, w] of watching) {
     const u = userOf(s);
     if (here.has(s) && u.share) {
       w.gone = 0;
-      if (!find('in', s) && Date.now() - (w.asked || 0) > 4000) { w.asked = Date.now(); sig(s, { watch: true, mode: w.mode, fps: P.pip.fps }); }
+      if (!find('in', s) && Date.now() - (w.asked || 0) > 4000) { w.asked = Date.now(); sig(s, { watch: true, mode: pip && pip.sid === s && pip.full ? 'full' : w.mode, fps: P.pip.fps }); }
     } else { w.gone ||= Date.now(); if (Date.now() - w.gone > 15000 || (u && u.vc && u.vc !== vc)) unwatch(s); }
   }
 }
@@ -355,6 +429,7 @@ function onSig(from, d) {
     const old = find('out', from);
     if (old) closePc(old);
     if (d.watch && share) sendScreen(from, d.mode, d.fps);
+    viewer(from, d.watch);
     return;
   }
   if (d.quality) { const p = find('out', from); if (p) { p.mode = d.quality; p.fps = d.fps; applyQuality(p); } return; }
@@ -383,6 +458,7 @@ function onSig(from, d) {
   else if (d.ice) queue(p, () => p.pc.addIceCandidate(d.ice));
   else if (d.bye) {
     closePc(p);
+    if (p.kind === 'out' && d.left) viewers.delete(from); // 음성방을 나간 것이라 나가는 소리가 따로 난다
     if (p.kind === 'in' && d.left) unwatch(from);
     renderStage(); renderSide();
   }
@@ -494,12 +570,12 @@ async function startShare() {
   if (a) { a.contentHint = 'music'; if (desktop && a.getSettings().restrictOwnAudio === false) toast('이 PC에서는 친구들 목소리도 공유 소리에 섞입니다.', 6000); }
   else if (wantA) toast('소리는 공유되지 않고 화면만 공유됩니다.');
   share = { stream, h, fps, codec: P.q.c || 'H264', mult: Number(P.q.b || 1), label: `${h}p ${fps}프레임` };
-  v.onended = stopShare;
+  v.onended = stopShare; viewers.clear(); sound('live');
   sendVoice(); renderAll();
 }
 function stopShare() {
   if (!share) return;
-  const s = share; share = null;
+  const s = share; share = null; viewers.clear();
   s.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   for (const p of [...pcs.values()]) if (p.kind === 'out') closePc(p, true, true);
   sendVoice(); renderAll();
@@ -520,7 +596,7 @@ function setMode(s, mode) {
   w.mode = mode; sig(s, { quality: mode, fps: P.pip.fps }); renderStage();
 }
 
-/* ---------- PIP: 게임 위에 뜨는 작은 창 ---------- */
+/* ---------- PIP: 다른 창 위에 뜨는 작은 창. 끌어서 옮기고, 테두리로 크기를 바꾸고, 더블클릭하면 전체화면 ---------- */
 let pip = null;
 const pipOpts = () => ({ corner: P.pip.corner, size: P.pip.size, op: P.pip.op, bounds: P.pip.bounds });
 async function openPip(s) {
@@ -539,18 +615,66 @@ async function openPip(s) {
   Object.assign(d.documentElement.style, { height: '100%', background: '#000' });
   Object.assign(d.body.style, { margin: 0, height: '100%', overflow: 'hidden', background: '#000' });
   Object.assign(video.style, { width: '100%', height: '100%', objectFit: 'contain', display: 'block' });
-  Object.assign(tip.style, { position: 'fixed', inset: 0, display: 'none', placeItems: 'center', textAlign: 'center', border: '3px solid #f2b632', boxSizing: 'border-box', color: '#fff', background: '#000a', font: '14px "Malgun Gothic",sans-serif', userSelect: 'none' });
-  tip.style.setProperty('-webkit-app-region', 'drag');
-  tip.textContent = '끌어서 옮기고 모서리로 크기를 바꾸세요. Ctrl+Shift+L을 누르면 고정됩니다.';
+  Object.assign(tip.style, { position: 'fixed', left: '50%', bottom: '14px', transform: 'translateX(-50%)', display: 'none', color: '#07110e', background: '#6ff0c8', padding: '6px 12px', borderRadius: '6px', font: '700 13px "Malgun Gothic",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none' });
   video.muted = true; video.autoplay = true; video.srcObject = w.stream;
-  d.body.replaceChildren(video, tip);
-  pip = { sid: s, win, video, tip };
+  d.body.replaceChildren(video, tip); pipVolume(d, s);
+  pip = { sid: s, win, video, tip, full: false };
   const me = pip;
+  if (desktop) pipMouse(d);
   video.onresize = () => { if (desktop && video.videoWidth) desktop.pipAspect(video.videoWidth / video.videoHeight); };
   win.addEventListener('pagehide', () => { if (pip === me) { pip = null; setMode(s, 'full'); } });
   video.play().catch(() => {});
   setMode(s, 'pip');
 }
+function pipMouse(d) { // 가운데를 끌면 옮기고, 테두리를 끌면 크기를 바꾼다
+  let from = null, moved = false;
+  const edge = (e) => { // 테두리 8픽셀 안쪽: n 위, s 아래, w 왼쪽, e 오른쪽
+    if (!pip || pip.full) return '';
+    const w = pip.win.innerWidth, h = pip.win.innerHeight, near = (v) => v < 8, c = (v) => v < 18; // 모서리는 조금 넓게 잡는다
+    let y = near(e.clientY) ? 'n' : near(h - e.clientY) ? 's' : '', x = near(e.clientX) ? 'w' : near(w - e.clientX) ? 'e' : '';
+    if (y && !x) x = c(e.clientX) ? 'w' : c(w - e.clientX) ? 'e' : ''; else if (x && !y) y = c(e.clientY) ? 'n' : c(h - e.clientY) ? 's' : '';
+    return y + x;
+  };
+  d.body.style.userSelect = 'none';
+  d.onpointerdown = (e) => {
+    if (e.button || !pip || pip.full || e.target.closest('.vol')) return;
+    from = { x: e.screenX, y: e.screenY }; moved = !!edge(e); d.body.setPointerCapture(e.pointerId); desktop.pipDrag('start', edge(e));
+  };
+  d.onpointermove = (e) => {
+    if (!from) { const g = e.target.closest('.vol') ? '' : edge(e); d.body.style.cursor = g ? g + '-resize' : 'default'; return; }
+    moved ||= Math.hypot(e.screenX - from.x, e.screenY - from.y) >= 4; // 더블클릭하다 살짝 밀린 것은 무시
+    if (moved) desktop.pipDrag('move');
+  };
+  d.onpointerup = d.onpointercancel = d.onlostpointercapture = () => { if (from && moved) desktop.pipDrag('end'); from = null; };
+  d.ondblclick = (e) => { if (pip && !e.target.closest('.vol')) desktop.pipFull(!pip.full); };
+  d.onkeydown = (e) => { if (e.key === 'Escape' && pip && pip.full) desktop.pipFull(false); };
+}
+function pipVolume(d, s) { // 마우스를 올리면 오른쪽에 뜨는 세로 볼륨 바. 큰 화면의 '게임 소리' 와 같은 값이다
+  const u = userOf(s), id = u ? u.uid : '', box = d.createElement('div'), r = d.createElement('input'), n = d.createElement('span');
+  box.className = 'vol';
+  Object.assign(box.style, { position: 'fixed', right: '14px', top: '50%', transform: 'translateY(-50%)', height: 'min(190px, 76vh)', width: '40px', boxSizing: 'border-box', padding: '10px 0 7px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', borderRadius: '10px', background: '#07110ed9', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s', cursor: 'default' });
+  Object.assign(r, { type: 'range', min: 0, max: 100, ariaLabel: '볼륨' });
+  Object.assign(r.style, { writingMode: 'vertical-lr', direction: 'rtl', flex: 1, minHeight: 0, width: '18px', margin: 0, accentColor: '#6ff0c8', cursor: 'pointer' });
+  Object.assign(n.style, { color: '#edf4f1', font: '700 12px "Malgun Gothic",sans-serif', userSelect: 'none' });
+  box.append(r, n); d.body.append(box);
+  const draw = () => { n.textContent = r.value; };
+  let timer, held = false;
+  const show = (on) => { box.style.opacity = on ? 1 : 0; box.style.pointerEvents = on ? 'auto' : 'none'; };
+  const wake = () => {
+    if (box.style.opacity !== '1') { r.value = P.svols[id] ?? 100; draw(); show(true); }
+    clearTimeout(timer); timer = setTimeout(() => { if (!held) show(false); }, 2000); // 가만히 두면 사라진다
+  };
+  d.addEventListener('pointermove', wake);
+  d.documentElement.addEventListener('pointerleave', () => { if (!held) show(false); });
+  r.onpointerdown = () => { held = true; };
+  r.onpointerup = r.onpointercancel = r.onlostpointercapture = () => { held = false; wake(); };
+  r.oninput = () => {
+    P.svols[id] = Number(r.value); draw(); save(); applyAllAudio();
+    const o = tiles.get(s)?.n.querySelector('input[type=range]'); if (o) o.value = r.value;
+  };
+}
+let tipTimer;
+function pipTip(t) { pip.tip.textContent = t; pip.tip.style.display = 'block'; clearTimeout(tipTimer); tipTimer = setTimeout(() => { if (pip) pip.tip.style.display = 'none'; }, 2200); }
 function closePip() {
   if (!pip) return;
   const { win, sid: s } = pip; pip = null;
@@ -558,10 +682,11 @@ function closePip() {
   setMode(s, 'full');
 }
 if (desktop) desktop.onPip((type, v) => {
-  if (type === 'bounds') { P.pip.bounds = v; P.pip.corner = 'free'; P.pip.size = 'free'; save(); }
+  if (type === 'bounds') { P.pip.bounds = v; P.pip.size = 'free'; save(); } // 바꾼 크기는 다음에도 쓴다. 위치는 설정한 곳에서 다시 시작한다
   if (!pip) return;
   if (type === 'visible') setMode(pip.sid, v ? 'pip' : 'off');
-  if (type === 'adjust') pip.tip.style.display = v ? 'grid' : 'none';
+  if (type === 'lock') pipTip(v ? '고정했습니다. 클릭이 뒤로 통과합니다' : '고정을 풀었습니다');
+  if (type === 'full') { pip.full = v; sig(pip.sid, { quality: v ? 'full' : 'pip', fps: P.pip.fps }); } // 전체화면일 때는 원래 화질로 받는다
 });
 
 /* ---------- 게임 위에 말하는 사람 표시 ---------- */
@@ -799,18 +924,23 @@ function member(u, on) { // 음성방 이름 밑에 뜨는 한 사람. on: 내�
       !me && u.vc && iconBtn('mic', u.mute || u.deaf, u.mute || u.deaf ? '마이크 꺼짐' : '마이크 켜짐'),
       !me && u.vc && iconBtn('head', u.deaf, u.deaf ? '소리 꺼짐' : '소리 켜짐')),
     st && el('div', { className: 'st', textContent: st }),
-    on && !me && volume(P.vols, u, '음량'));
+    on && !me && volume(P.vols, u, '음량', 300));
   n.dataset.sid = u.sid; return n;
 }
 async function invite() {
   try { await navigator.clipboard.writeText(base); toast('링크 주소를 복사했습니다. 비밀번호 4자리는 따로 알려 주세요.', 5000); } catch { toast('복사하지 못했습니다'); }
 }
-function volume(store, u, label) {
-  const r = el('input', { type: 'range', min: 0, max: 100, ariaLabel: `${u.name} ${label}` });
+function volume(store, u, label, max = 100) {
+  const r = el('input', { type: 'range', min: 0, max, ariaLabel: `${u.name} ${label}` });
   r.value = store[u.uid] ?? 100;
-  r.oninput = () => { store[u.uid] = Number(r.value); save(); applyAllAudio(); };
+  const pct = max > 100 && el('span', { className: 'pct', textContent: r.value + '%' });
+  r.oninput = () => {
+    if (max > 100 && Math.abs(r.value - 100) <= 6) r.value = 100; // 100% 근처에서는 딱 맞게 멈춘다
+    store[u.uid] = Number(r.value); if (pct) pct.textContent = r.value + '%';
+    save(); applyAllAudio();
+  };
   r.onchange = () => setTimeout(() => { if (sideLate) renderSide(); });
-  return r;
+  return pct ? el('div', { className: 'vol' }, r, pct) : r;
 }
 let chanEdit = null;
 function chanDialog(c, kind) {
@@ -849,8 +979,8 @@ function renderStage() {
     else if (state === 'full') {
       body = el('video', { autoplay: true, muted: true, playsInline: true }); body.srcObject = w.stream; body.play().catch(() => {});
       body.ondblclick = () => full(t.n);
-      ctl = [el('label', {}, '게임 소리', volume(P.svols, u, '게임 소리')), btn('게임 위에 띄우기', () => openPip(u.sid), 'primary'), btn('전체화면', () => full(t.n)), stop()];
-    } else { body = mid(state === 'pipoff' ? '숨겨 두어서 영상 수신을 멈췄습니다' : '게임 위에 띄워 보고 있습니다', btn('여기서 크게 보기', closePip, 'primary')); ctl = [volume(P.svols, u, '공유 소리'), stop()]; }
+      ctl = [el('label', {}, '게임 소리', volume(P.svols, u, '게임 소리')), btn('PIP로 보기', () => openPip(u.sid), 'primary'), btn('전체화면', () => full(t.n)), stop()];
+    } else { body = mid(state === 'pipoff' ? '숨겨 두어서 영상 수신을 멈췄습니다' : 'PIP로 보고 있습니다', btn('여기서 크게 보기', closePip, 'primary')); ctl = [volume(P.svols, u, '공유 소리'), stop()]; }
     t.n.replaceChildren(body, el('div', { className: 'bar' }, el('b', { textContent: u.sid === sid ? '내 화면' : `${u.name}의 화면` }), t.st, ...ctl));
   }
 }
@@ -885,7 +1015,10 @@ setInterval(async () => { // 실제로 오가는 화질 표시
 }, 1500);
 
 setInterval(() => { // 말하는 사람 표시
-  if ($('dSet').open) { $('lv').value = db2(level); $('lvAt').textContent = !mic ? '통화에 들어가면 내 목소리 크기가 보입니다' : gateOpen && !mute && !deaf ? '전달되는 중' : '전달 안 됨'; }
+  if ($('dSet').open) {
+    $('lv').value = db2(level); $('lv').classList.toggle('low', !gateOpen);
+    $('lvAt').textContent = !mic ? '누르면 목소리 크기도 보입니다' : !gateOpen ? '소리가 작아 전달되지 않습니다' : vc && (mute || deaf) ? '마이크가 꺼져 있습니다' : vc ? '친구에게 전달되는 중' : '친구에게 전달될 크기입니다';
+  }
   if (!vc) return;
   const talk = new Set();
   if (mic && !mute && !deaf && level > threshold()) talk.add(sid);
@@ -911,7 +1044,7 @@ async function openSettings() {
 }
 let setAt = 'me';
 function setTab(t) {
-  setAt = t;
+  setAt = t; if (t !== 'voice') hear(false);
   for (const b of document.querySelectorAll('#setNav [data-tab]')) b.ariaSelected = String(b.dataset.tab === t);
   for (const s of document.querySelectorAll('#setBody [data-pane]')) s.hidden = s.dataset.pane !== t;
   $('setBody').scrollTop = 0;
@@ -923,8 +1056,10 @@ $('oPicDel').onclick = () => setPic(null);
 $('oMic').onchange = () => { P.mic = $('oMic').value; save(); changeMic(); };
 const VOICE = { fast: '가공 없이 바로 보냅니다. 헤드셋을 쓸 때만 켜세요. 스피커를 쓰면 친구에게 자기 목소리가 되돌아 들립니다.', basic: '선풍기 같은 잡음과 울림을 줄입니다.', strong: '키보드 소리까지 줄입니다. 목소리가 0.1초 안쪽으로 조금 늦게 전달됩니다.' };
 function voiceHint() { $('vHint').textContent = VOICE[P.voice]; $('gateRow').hidden = P.gate !== 'manual'; }
-$('oVoice').onchange = () => { P.voice = $('oVoice').value; P.gate = P.voice === 'fast' ? 'open' : P.gate === 'open' ? 'auto' : P.gate; $('oGate').value = P.gate; save(); voiceHint(); changeMic(); };
-$('oGate').onchange = () => { P.gate = $('oGate').value; save(); voiceHint(); };
+$('oVoice').onchange = () => { P.voice = $('oVoice').value; save(); voiceHint(); changeMic(); };
+$('oGate').onchange = () => { P.gate = $('oGate').value; save(); voiceHint(); if (P.gate !== 'manual') hear(false); };
+$('oHear').onclick = () => hear(!hearing);
+$('dSet').onclose = () => hear(false);
 $('oGateAt').oninput = () => { P.gateAt = Number($('oGateAt').value); save(); };
 $('oName').onchange = () => { const n = $('oName').value.trim(); if (!n) return ($('oName').value = P.name); P.name = n; save(); send({ t: 'name', name: n }); drawMe(); };
 $('oName').oninput = () => { $('meName').textContent = $('oName').value.trim() || P.name; };
@@ -954,11 +1089,11 @@ if (desktop) {
 }
 $('upGo').onclick = $('oUpGo').onclick = () => { if (!vc || confirm('통화가 끊깁니다. 지금 다시 시작할까요?')) desktop.install(); };
 $('upNo').onclick = () => { $('update').hidden = true; };
-$('oOut').onchange = () => { P.out = $('oOut').value; save(); applyAllAudio(); };
+$('oOut').onchange = () => { P.out = $('oOut').value; save(); setSpeaker(); applyAllAudio(); };
 for (const id of ['oCorner', 'oSize', 'oFps', 'oOp']) $(id).oninput = () => {
   Object.assign(P.pip, { corner: $('oCorner').value, size: $('oSize').value, fps: Number($('oFps').value), op: Number($('oOp').value) }); save();
   if (desktop) desktop.pipSet(pipOpts());
-  if (id === 'oFps' && pip) { const w = watching.get(pip.sid); sig(pip.sid, { quality: w.mode, fps: P.pip.fps }); }
+  if (id === 'oFps' && pip) { const w = watching.get(pip.sid); sig(pip.sid, { quality: pip.full ? 'full' : w.mode, fps: P.pip.fps }); }
 };
 $('oInvite').onclick = invite;
 $('oOut2').onclick = () => { if (vc) leaveVoice(); wantOnline = false; P.pass = ''; save(); if (ws) ws.close(); location.reload(); };

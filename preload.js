@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('hwangsApp', {
   pick: (id, audio) => ipcRenderer.invoke('pick', id, audio),
   pipPrepare: (o) => ipcRenderer.invoke('pip-prepare', o),
   pipSet: (o) => ipcRenderer.send('pip-set', o),
+  pipDrag: (phase, edge) => ipcRenderer.send('pip-drag', phase, edge),
+  pipFull: (on) => ipcRenderer.send('pip-full', on),
   pipAspect: (a) => ipcRenderer.send('pip-aspect', a),
   overPrepare: (corner) => ipcRenderer.invoke('over-prepare', corner),
   muteKey: (key) => ipcRenderer.invoke('mute-key', key),

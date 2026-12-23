@@ -30,7 +30,7 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => { if (e.url.split(/[?#]/)[0] !== PAGE_URL) e.preventDefault(); }); // 서버에서 나갈 때 앱 화면을 새로 여는 것만 허용
   win.webContents.setWindowOpenHandler(({ url, frameName }) => {
     if (frameName === 'pip' && url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: {
-      frame: false, show: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, resizable: true, maximizable: false, minimizable: false, fullscreenable: false,
+      frame: false, show: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, resizable: false, thickFrame: false, maximizable: false, minimizable: false, fullscreenable: false,
       minWidth: 240, minHeight: 135, backgroundColor: '#000000', title: '황스코드 PIP', ...pipBounds(),
       webPreferences: { backgroundThrottling: false } } };
     if (frameName === 'overlay' && url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: {
@@ -78,49 +78,62 @@ function setupOverlay(w) {
   w.showInactive();
 }
 
-/* ---------- PIP: 게임 위에 뜨는 작은 창. 게임에는 손대지 않는 일반 창이다 ---------- */
-let pip = null, pipOpt = { corner: 'tr', size: '480', op: 100, bounds: null }, aspect = 16 / 9, adjusting = false;
+/* ---------- PIP: 다른 창 위에 뜨는 작은 창. 게임에는 손대지 않는 일반 창이다 ---------- */
+let pip = null, pipOpt = { corner: 'tr', size: '480', op: 100, bounds: null }, aspect = 16 / 9;
+let locked = false, placed = false, before = null, dragAt = null; // placed: 직접 옮기거나 크기를 바꿨다, before: 전체화면이 되기 전 자리
 const tell = (type, v) => { if (win) win.webContents.send('pip', type, v); };
 function pipBounds() {
   const b = pipOpt.bounds;
-  if (pipOpt.corner === 'free' && b) { // 모니터가 빠졌을 때 화면 밖에 남지 않게
-    const a = screen.getDisplayMatching(b).workArea;
-    const width = pipOpt.size === 'free' ? b.width : Number(pipOpt.size), height = Math.round(width / aspect);
-    return { width, height, x: Math.max(a.x, Math.min(b.x, a.x + a.width - width)), y: Math.max(a.y, Math.min(b.y, a.y + a.height - height)) };
-  }
   const a = screen.getPrimaryDisplay().bounds, gap = 16, c = pipOpt.corner;
   const width = pipOpt.size === 'free' && b ? b.width : Number(pipOpt.size) || 480, height = Math.round(width / aspect);
   return { width, height, x: c[1] === 'l' ? a.x + gap : a.x + a.width - width - gap, y: c[0] === 'b' ? a.y + a.height - height - gap : a.y + gap };
 }
-function setAdjust(on) {
-  adjusting = on;
-  if (!pip) return;
-  pip.setIgnoreMouseEvents(!on); // 평소에는 클릭이 게임으로 통과한다
-  tell('adjust', on);
-  if (!on) return;
+function setLock(on) { // 고정하면 클릭이 뒤의 게임으로 통과한다
+  if (!pip || before) return;
+  locked = on; pip.setIgnoreMouseEvents(on);
   if (!pip.isVisible()) { pip.showInactive(); tell('visible', true); }
+  tell('lock', on);
+}
+function setPipFull(on) {
+  if (!pip || on === !!before) return;
+  if (on) {
+    before = pip.getBounds();
+    pip.setOpacity(1); pip.setAlwaysOnTop(false); // Alt+Tab 으로 다른 창에 갈 수 있게
+    pip.setFocusable(true); pip.setSkipTaskbar(false);
+    pip.setBounds(screen.getDisplayMatching(before).bounds); pip.focus();
+  } else {
+    const b = before; before = null;
+    pip.setFocusable(false); pip.setSkipTaskbar(true);
+    pip.setAlwaysOnTop(true, 'screen-saver'); pip.setOpacity(pipOpt.op / 100);
+    pip.setBounds({ ...b, height: Math.round(b.width / aspect) });
+  }
+  tell('full', on);
+}
+// 설정이나 영상 비율이 바뀌었을 때. 직접 옮긴 뒤에는 그 자리를 지킨다
+function placePip() {
+  if (before || !pip) return;
+  if (!placed) return pip.setBounds(pipBounds());
+  const b = pip.getBounds(), a = screen.getDisplayMatching(b).workArea, { width, height } = pipBounds();
+  pip.setBounds({ width, height, x: Math.max(a.x, Math.min(b.x, a.x + a.width - width)), y: Math.max(a.y, Math.min(b.y, a.y + a.height - height)) });
 }
 function setupPip(w) {
   pip = w;
   w.setAlwaysOnTop(true, 'screen-saver');
   w.setContentProtection(true); // 내 화면공유에 PIP 가 찍히지 않게
   w.setOpacity(pipOpt.op / 100);
-  w.setAspectRatio(aspect);
   w.webContents.on('will-navigate', (e) => e.preventDefault());
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  setAdjust(false);
-  w.showInactive();
-  const moved = () => { if (adjusting && !w.isDestroyed()) { pipOpt.bounds = w.getBounds(); pipOpt.corner = pipOpt.size = 'free'; tell('bounds', pipOpt.bounds); } };
-  w.on('moved', moved); w.on('resized', moved);
-  const okP = globalShortcut.register('Control+Shift+P', () => { if (!pip) return; const v = !pip.isVisible(); v ? pip.showInactive() : pip.hide(); tell('visible', v); });
-  const okL = globalShortcut.register('Control+Shift+L', () => setAdjust(!adjusting));
+  locked = placed = false; before = null;
+  w.setBounds(pipBounds()); w.showInactive();
+  const okP = globalShortcut.register('Control+Shift+P', () => { if (!pip) return; setPipFull(false); const v = !pip.isVisible(); v ? pip.showInactive() : pip.hide(); tell('visible', v); });
+  const okL = globalShortcut.register('Control+Shift+L', () => setLock(!locked));
   if (!okP || !okL) console.warn('PIP 단축키를 다른 프로그램이 쓰고 있습니다');
-  w.on('closed', () => { if (pip === w) { pip = null; adjusting = false; globalShortcut.unregister('Control+Shift+P'); globalShortcut.unregister('Control+Shift+L'); } });
+  w.on('closed', () => { if (pip === w) { pip = before = null; globalShortcut.unregister('Control+Shift+P'); globalShortcut.unregister('Control+Shift+L'); } });
 }
 function readOpt(o) {
   const n = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v)) || 0));
   pipOpt = {
-    corner: ['tr', 'tl', 'br', 'bl', 'free'].includes(o.corner) ? o.corner : 'tr',
+    corner: ['tr', 'tl', 'br', 'bl'].includes(o.corner) ? o.corner : 'tr',
     size: o.size === 'free' && o.bounds ? 'free' : String(n(o.size, 240, 1280) || 480), op: n(o.op, 30, 100),
     bounds: o.bounds ? { x: n(o.bounds.x, -20000, 20000), y: n(o.bounds.y, -20000, 20000), width: n(o.bounds.width, 240, 3840), height: n(o.bounds.height, 135, 2160) } : null,
   };
@@ -144,10 +157,34 @@ app.whenReady().then(() => {
     return list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL(), screen: s.id.startsWith('screen:') }));
   });
   ipcMain.handle('pip-prepare', (e, o) => { if (fromApp(e)) readOpt(o); });
-  ipcMain.on('pip-set', (e, o) => { if (!fromApp(e)) return; readOpt(o); if (pip) { pip.setOpacity(pipOpt.op / 100); pip.setBounds(pipBounds()); } });
+  ipcMain.on('pip-set', (e, o) => {
+    if (!fromApp(e)) return;
+    const { corner, size } = pipOpt; readOpt(o);
+    if (!pip) return;
+    if (!before) pip.setOpacity(pipOpt.op / 100);
+    if (corner !== pipOpt.corner) placed = false; // 위치를 새로 고르면 그 자리로 간다
+    if (corner !== pipOpt.corner || size !== pipOpt.size) placePip();
+  });
+  ipcMain.on('pip-drag', (e, phase, edge) => { // 잡은 곳이 커서를 그대로 따라오게 진짜 커서 위치로 계산한다
+    if (!fromApp(e) || !pip || before) return;
+    const c = screen.getCursorScreenPoint();
+    if (phase === 'start') { dragAt = { c, b: pip.getBounds(), edge: /^[ns]?[we]?$/.test(edge) ? edge : '' }; return; }
+    if (!dragAt) return;
+    const { b, edge: g } = dragAt, dx = c.x - dragAt.c.x, dy = c.y - dragAt.c.y;
+    placed = true;
+    if (!g) pip.setBounds({ ...b, x: b.x + dx, y: b.y + dy });
+    else { // 영상 비율을 지키며 잡은 쪽 반대편은 그대로 둔다
+      const byX = g.includes('e') ? dx : g.includes('w') ? -dx : 0, byY = (g[0] === 's' ? dy : g[0] === 'n' ? -dy : 0) * aspect;
+      const width = Math.round(Math.max(240, Math.min(screen.getDisplayMatching(b).bounds.width, b.width + (Math.abs(byX) > Math.abs(byY) ? byX : byY)))), height = Math.round(width / aspect);
+      pip.setBounds({ width, height, x: g.includes('w') ? b.x + b.width - width : b.x, y: g[0] === 'n' ? b.y + b.height - height : b.y });
+      if (phase === 'end') { pipOpt.bounds = pip.getBounds(); pipOpt.size = 'free'; tell('bounds', pipOpt.bounds); }
+    }
+    if (phase === 'end') dragAt = null;
+  });
+  ipcMain.on('pip-full', (e, on) => { if (fromApp(e)) setPipFull(!!on); });
   ipcMain.on('pip-aspect', (e, a) => {
     if (!fromApp(e) || !(a > 0.2 && a < 6) || Math.abs(a - aspect) < 0.01) return;
-    aspect = a; if (pip) { pip.setAspectRatio(a); pip.setBounds(pipBounds()); }
+    aspect = a; placePip();
   });
   ipcMain.handle('pick', (e, id, audio) => {
     if (!fromApp(e) || !sources.has(id)) return false;
