@@ -159,6 +159,23 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 #nList{overflow:auto;padding:8px 32px 28px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;outline:0}
 #nList article{display:grid;grid-template-columns:48px minmax(0,1fr);gap:18px;padding:26px 0;border-top:1px solid var(--up2)}
 #nList article:first-child{border:0}
+#nList h4{font-size:15px;font-weight:800;color:var(--mint);padding-top:26px}
+#nList h4+article{border:0;padding-top:12px}
+#nList summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;border-radius:8px}
+#nList summary svg{flex:none;color:var(--mint);transition:transform .2s}
+#nList details[open]>summary svg{transform:rotate(90deg)}
+#nList details{interpolate-size:allow-keywords}
+#nList details::details-content{height:0;overflow:clip;transition:height .2s,content-visibility .2s allow-discrete}
+#nList details[open]::details-content{height:auto}
+.past{border-top:1px solid var(--up2)}
+.past>summary{padding:20px 14px;font-size:18px;font-weight:800}
+.ver{margin-top:8px;border-radius:10px;background:var(--panel)}
+.ver>summary{padding:14px}
+.ver>summary b{flex:none;width:68px}
+.ver>summary span{color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ver[open]>summary span{visibility:hidden}
+.ver article{margin:0 14px}
+#nList summary:hover{background:var(--up)}
 .ni{display:grid;place-content:center;width:48px;height:48px;border-radius:12px;background:var(--mint);color:var(--ink)}
 #nList h3{font-size:22px;line-height:1.3;font-weight:800;margin:0 0 4px}
 #nList p{color:var(--sub);word-break:keep-all}

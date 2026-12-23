@@ -115,7 +115,7 @@ function onServer(m) {
         if (part.length && (i === extra.length || part.length >= 300 || size + len > 250000)) { send({ t: 'seed', list: part }); part = []; size = 0; }
         if (i < extra.length && !dels.has(extra[i].id)) { part.push(extra[i]); size += len; }
       }
-      sendVoice(); syncPic().catch((e) => console.warn('프로필 사진', e)); renderAll(true); if (desktop && P.news !== NEWS.key) showNews(); break;
+      sendVoice(); syncPic().catch((e) => console.warn('프로필 사진', e)); renderAll(true); if (desktop && freshNews().length) showNews(); break;
     }
     case 'users':
       users = m.list; if (vc && !chans.has(vc)) leaveVoice();
@@ -228,9 +228,8 @@ function notify(e) {
 let fetched = '';
 async function fetchNew() {
   if (!desktop) return;
-  const num = (v) => v.replace('v', '').split('.').reduce((a, x) => a * 1e4 + Number(x), 0);
-  const top = [...evs.values()].filter((e) => e.data.notice).map(noticeVer).filter(Boolean).sort((a, b) => num(a) - num(b)).at(-1);
-  if (!top || top === fetched || num(top) <= num(desktop.version)) return;
+  const top = [...evs.values()].filter((e) => e.data.notice).map(noticeVer).filter(Boolean).sort((a, b) => verNum(a) - verNum(b)).at(-1);
+  if (!top || top === fetched || verNum(top) <= verNum(desktop.version)) return;
   fetched = top;
   for (let i = 0; i < 5 && fetched === top; i++) { // 인터넷이 잠깐 불안하면 1분 간격으로 다시 해 본다
     const { state, version } = await desktop.checkUpdate().catch(() => ({ state: 'fail' }));
@@ -284,21 +283,35 @@ function popRoom() { if (over && P.overAt === 'tl') over.box.style.paddingTop = 
 function closePops() { if (pops) { const w = pops.win; pops = null; try { w.close(); } catch {} popRoom(); } }
 
 /* ---------- 업데이트 소식 ----------
-   새 기능을 넣으면 key 와 items 를 바꾼다. key 가 바뀐 뒤 처음 들어온 사람에게 한 번 뜬다. 사진은 public 폴더의 news-*.png */
-const NEWS = { key: '2026-12-24-6', items: [
-  ['bell', '새 버전은 알아서 바로', '새 버전이 나오면 공지가 뜨고, 황스코드가 바로 받아 둬요. 공지의 여기를 누르면 받고 있는지 볼 수 있어요. 쓰던 앱은 꺼지지 않고, 다음에 껐다 켜면 새 버전이 돼요.', 'news-notice.png'],
-  ['pip', 'PIP에 닫기 버튼', 'PIP에 마우스를 올리면 오른쪽 위에 X가 나와요. 누르면 PIP만 닫히고, 화면은 황스코드 안에서 계속 볼 수 있어요. 끌어서 옮기기, 테두리로 크기 바꾸기, 더블클릭 전체 화면도 그대로예요.', 'news-pip.png'],
-  ['voice', '게임 중에도 끊기지 않는 목소리', '게임이 컴퓨터를 많이 쓰거나 인터넷이 흔들려도 목소리가 덜 밀리고 덜 끊겨요. 따로 설정할 건 없어요.'],
-  ['duo', '두 명 화면을 동시 시청', '한 음성방에서 2명까지 함께 공유할 수 있어요. 한 명씩 골라 보거나, 동시 시청을 누르면 반반으로 나눠 보여 줘요.', 'news-duo.png'],
-  ['vol', '목소리도 게임 소리도 200%까지', '작게 들리면 막대를 올려 주세요. 가운데 눈금이 100%이고, 지나갈 때 한 번 걸려서 맞추기 쉬워요.', 'news-vol.png'],
-  ['chat', '게임 중에도 채팅이 보여요', '황스코드를 최소화하거나 전체 화면으로 게임을 하고 있으면, 왼쪽 위에 누가 무슨 말을 했는지 소리와 함께 떠요.', 'news-chat.png'],
-  ['fps', '프레임을 숫자 하나로', '방송을 볼 때 왼쪽 위에 지금 받고 있는 프레임이 나와요. PIP와 전체 화면에서도 보여요.', 'news-fps.png'],
-  ['sound', '마이크는 빼고 출력 소리만', '화면을 공유하면 게임, 영상, 음악 소리만 나가요. 따로 설정하지 않아도 내 목소리가 섞이지 않아요.', 'news-sound.png'],
-
-
-  ['door', '친구가 있는 음성방이 반짝', '친구가 음성방에 있으면 민트빛이 천천히 들어왔다 나가요. 그 방을 누르면 바로 들어가요.', 'news-join.png'],
-] };
+   새 기능을 올릴 때 맨 위에 [버전, [항목...]] 을 하나 더한다. 버전은 1.1.(Actions 번호) 이다. 사진은 public 폴더의 news-*.png
+   업데이트하고 처음 들어오면 마지막으로 본 버전(P.news)보다 새로운 것만 펼쳐 보이고, 나머지는 "이전 업데이트 보기" 안에 접어 둔다 */
+const NEWS = [
+  ['1.1.18', [['list', '새로워진 것만 먼저', '업데이트하면 지난번에 쓰던 버전보다 새로워진 것만 나와요. 예전 소식은 맨 아래 이전 업데이트 보기에서 버전을 누르면 펼쳐져요.', 'news-past.png']]],
+  ['1.1.17', [['bell', '공지에서 바로 확인', '새 버전 공지의 여기를 누르면 설정이 열리고 업데이트 확인까지 바로 돼요. 받는 동안에는 점 세 개가 움직여요.', 'news-notice.png']]],
+  ['1.1.16', [['bell', '새 버전은 알아서 바로', '새 버전 공지가 뜨면 황스코드가 바로 받아 둬요. 쓰던 앱은 꺼지지 않고, 다음에 껐다 켜면 새 버전이 돼요.']]],
+  ['1.1.15', [['pip', 'PIP에 닫기 버튼', 'PIP에 마우스를 올리면 오른쪽 위에 X가 나와요. 누르면 PIP만 닫히고, 화면은 황스코드 안에서 계속 볼 수 있어요.', 'news-pip.png']]],
+  ['1.1.14', [['voice', '게임 중에도 끊기지 않는 목소리', '게임이 컴퓨터를 많이 쓰거나 인터넷이 흔들려도 목소리가 덜 밀리고 덜 끊겨요. 따로 설정할 건 없어요.']]],
+  ['1.1.13', [
+    ['duo', '두 명 화면을 동시 시청', '한 음성방에서 2명까지 함께 공유할 수 있어요. 한 명씩 골라 보거나, 동시 시청을 누르면 반반으로 나눠 보여 줘요.', 'news-duo.png'],
+    ['vol', '목소리도 게임 소리도 200%까지', '작게 들리면 막대를 올려 주세요. 가운데 눈금이 100%이고, 지나갈 때 한 번 걸려서 맞추기 쉬워요.', 'news-vol.png'],
+    ['door', '친구가 있는 음성방이 반짝', '친구가 음성방에 있으면 민트빛이 천천히 들어왔다 나가요. 그 방을 누르면 바로 들어가요.', 'news-join.png'],
+  ]],
+  ['1.1.12', [
+    ['chat', '게임 중에도 채팅이 보여요', '황스코드를 최소화하거나 전체 화면으로 게임을 하고 있으면, 왼쪽 위에 누가 무슨 말을 했는지 소리와 함께 떠요.', 'news-chat.png'],
+    ['sound', '마이크는 빼고 출력 소리만', '화면을 공유하면 게임, 영상, 음악 소리만 나가요. 따로 설정하지 않아도 내 목소리가 섞이지 않아요.', 'news-sound.png'],
+    ['fps', '프레임을 숫자 하나로', '방송을 볼 때 왼쪽 위에 지금 받고 있는 프레임이 나와요. PIP와 전체 화면에서도 보여요.', 'news-fps.png'],
+  ]],
+  ['1.1.11', [['bell', '새 버전 공지', '새 버전이 나오면 채팅방에 공지가 올라와요.']]],
+  ['1.1.9', [
+    ['pip', '마음대로 움직이는 PIP', '끌면 옮겨지고, 테두리를 잡으면 크기가 바뀌고, 더블클릭하면 전체 화면이 돼요. 마우스를 올리면 볼륨 바도 나와요.'],
+    ['sound', '여러 가지 알림음', '음성방에 들어오고 나갈 때, 방송을 시작할 때, 채팅이 올 때 서로 다른 소리가 나요.'],
+    ['voice', '내 목소리 들어 보기', '설정에서 마이크 감도를 직접 맞추고, 친구에게 들리는 내 목소리를 미리 들어 볼 수 있어요.'],
+  ]],
+  ['1.1.8', [['list', '프로필 사진과 새 설정 창', '프로필 사진을 넣을 수 있고, 설정과 종료 창이 황스코드 모양으로 바뀌었어요.']]],
+  ['1.1.7', [['chat', '사람마다 다른 색의 채팅', '채팅이 말풍선으로 바뀌고, 사람마다 색이 달라서 누가 한 말인지 바로 보여요.']]],
+];
 const NEWS_ICON = {
+  list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
   voice: '<path d="M9 4h6v9a3 3 0 0 1-6 0z"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500V21"/>',
   duo: '<path d="M3 5h18v14H3zM12 5v14"/>',
   door: '<path d="M14 4h5v16h-5"/><path d="M4 12h10M10 8l4 4-4 4"/>',
@@ -309,14 +322,30 @@ const NEWS_ICON = {
   vol: '<path d="M4 20v-4M9 20v-8M14 20V9M19 20V4"/>',
   bell: '<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4"/>',
 };
-if (!P.news && !P.name) { P.news = NEWS.key; save(); } // 처음 설치한 사람에게는 띄우지 않는다
+const verNum = (v) => v.replace('v', '').split('.').reduce((n, x) => n * 1e4 + Number(x), 0);
+const freshNews = () => { // 마지막으로 본 버전보다 새로운 것. 1.1.17 까지는 날짜로 적어 두었다
+  const at = { '2026-12-24': 12, '2026-12-24-2': 13, '2026-12-24-3': 14, '2026-12-24-4': 15, '2026-12-24-5': 16, '2026-12-24-6': 17 }[P.news];
+  const seen = verNum(at ? '1.1.' + at : /^\d+\.\d+\.\d+$/.test(P.news) ? P.news : '1.1.11');
+  return NEWS.filter(([v]) => verNum(v) > seen);
+};
+if (!P.news && !P.name) { P.news = NEWS[0][0]; save(); } // 처음 설치한 사람에게는 띄우지 않는다
+function newsItem([icon, title, text, img]) {
+  const i = el('span', { className: 'ni' }); i.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NEWS_ICON[icon]}</svg>`;
+  return el('article', {}, i, el('div', {}, el('h3', { textContent: title }), el('p', { textContent: text }), img && el('img', { src: img, alt: title + ' 화면' })));
+}
+function fold(cls, head, body) { // 화살표가 오른쪽을 보다가, 누르면 아래를 보며 펼쳐진다
+  const top = el('summary', {}), d = el('details', { className: cls }, top, ...body);
+  top.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>'; top.append(...head);
+  d.ontoggle = () => { if (d.open) setTimeout(() => { if (d.getBoundingClientRect().bottom > $('nList').getBoundingClientRect().bottom) top.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 230); };
+  return d;
+}
 function showNews() {
   if ($('dNews').open) return;
   $('nVer').textContent = desktop ? 'v' + desktop.version : '';
-  $('nList').replaceChildren(...NEWS.items.map(([icon, title, text, img]) => {
-    const i = el('span', { className: 'ni' }); i.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NEWS_ICON[icon]}</svg>`;
-    return el('article', {}, i, el('div', {}, el('h3', { textContent: title }), el('p', { textContent: text }), img && el('img', { src: img, alt: title + ' 화면' })));
-  }));
+  const now = freshNews(); if (!now.length) now.push(NEWS[0]); // 설정에서 다시 열면 최신 버전 소식
+  const past = NEWS.filter((n) => !now.includes(n));
+  $('nList').replaceChildren(...now.flatMap(([v, items]) => [now.length > 1 && el('h4', { textContent: 'v' + v }), ...items.map(newsItem)]).filter(Boolean));
+  if (past.length) $('nList').append(fold('past', ['이전 업데이트 보기'], past.map(([v, items]) => fold('ver', [el('b', { textContent: 'v' + v }), el('span', { textContent: items.map((x) => x[1]).join(', ') })], items.map(newsItem)))));
   $('dNews').showModal(); $('nList').scrollTop = 0;
 }
 
@@ -1366,7 +1395,7 @@ $('file').onchange = () => { sendFiles([...$('file').files]); $('file').value = 
 $('text').onpaste = (e) => { if (e.clipboardData.files.length) { e.preventDefault(); sendFiles([...e.clipboardData.files]); } };
 document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); if (!$('app').hidden && e.dataTransfer.files.length) sendFiles([...e.dataTransfer.files]); };
-$('dNews').onclose = () => { P.news = NEWS.key; save(); };
+$('dNews').onclose = () => { P.news = NEWS[0][0]; save(); };
 $('oNews').onclick = () => { $('dSet').close(); showNews(); };
 window.onfocus = () => { if (!document.fullscreenElement) closePops(); if (!$('app').hidden) { renderMsgs(); renderSide(); } };
 window.addEventListener('pagehide', () => { for (const p of [...pcs.values()]) closePc(p, true, true); send({ t: 'bye' }); if (ws) ws.close(); if (pip) pip.win.close(); closeOverlay(); closePops(); });
