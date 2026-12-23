@@ -20,8 +20,9 @@ let win, tray, quitting = false, sources = new Map(), picked = null;
 const fromApp = (e) => !!e.senderFrame && e.senderFrame.url.split(/[?#]/)[0] === PAGE_URL;
 
 function createWindow() {
+  const a = screen.getPrimaryDisplay().workAreaSize; // 작은 모니터에서는 화면의 95% 까지만
   win = new BrowserWindow({
-    width: 1280, height: 800, minWidth: 820, minHeight: 540,
+    width: Math.min(1762, Math.round(a.width * 0.95)), height: Math.min(979, Math.round(a.height * 0.95)), minWidth: 820, minHeight: 540,
     backgroundColor: '#070909', title: '황스코드', autoHideMenuBar: true, show: !process.argv.includes('--hidden'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
