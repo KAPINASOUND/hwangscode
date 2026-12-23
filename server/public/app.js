@@ -115,7 +115,7 @@ function onServer(m) {
         if (part.length && (i === extra.length || part.length >= 300 || size + len > 250000)) { send({ t: 'seed', list: part }); part = []; size = 0; }
         if (i < extra.length && !dels.has(extra[i].id)) { part.push(extra[i]); size += len; }
       }
-      sendVoice(); syncPic().catch((e) => console.warn('프로필 사진', e)); renderAll(true); break;
+      sendVoice(); syncPic().catch((e) => console.warn('프로필 사진', e)); renderAll(true); if (desktop && P.news !== NEWS.key) showNews(); break;
     }
     case 'users':
       users = m.list; if (vc && !chans.has(vc)) leaveVoice();
@@ -179,6 +179,7 @@ const SOUND = {
   join: [523, 784], leave: [784, 523],            // 음성방에 들어옴 / 나감
   live: [523, 659, 784, 1047],                    // 방송 시작
   viewIn: [988, 1319], viewOut: [1319, 988],      // 내 방송에 들어옴 / 나감
+  chat: [659, 988],                               // 채팅
 };
 let soundAt = 0;
 function sound(name) {
@@ -212,12 +213,80 @@ function viewer(s, on) {
   if (!on && viewers.delete(s) && share) sound('viewOut');
 }
 function notify(e) {
-  if (document.hasFocus()) return;
-  if (!deaf) beep(740);
+  if (e.data.notice) return; // 새 버전 공지는 채팅방에만 남긴다. 게임을 방해할 만큼 급하지 않다
+  if (document.hasFocus() && !document.fullscreenElement) return; // 채팅창을 보고 있을 때는 알리지 않는다
+  sound('chat');
+  if (desktop) return pop(e);
   if ('Notification' in window && Notification.permission === 'granted') {
     const n = new Notification(e.name, { body: e.data.text.slice(0, 120) || '파일을 보냈습니다', silent: true });
     n.onclick = () => window.focus();
   }
+}
+
+/* 게임 위 왼쪽 위에 뜨는 채팅 알림. 클릭은 뒤의 게임으로 통과한다. 같은 사람이 이어서 보내면 한 장에 모은다 */
+let pops = null, popNo = 0;
+function pop(e) {
+  if (!pops) {
+    const win = window.open('about:blank', 'alert' + ++popNo);
+    if (!win) return;
+    const d = win.document, css = d.createElement('link'), box = d.createElement('div');
+    d.title = '황스코드 알림'; css.rel = 'stylesheet'; css.href = new URL('style.css', location.href).href;
+    d.documentElement.style.colorScheme = 'normal'; d.body.style.background = 'transparent';
+    d.head.append(css); box.className = 'pops'; d.body.replaceChildren(box); pops = { win, box, cards: [] };
+    new win.ResizeObserver(popRoom).observe(box);
+  }
+  const me = pops, f = e.data.file, who = e.uid;
+  const line = el('p', { textContent: e.data.text.slice(0, 200) || (/^image\//.test(f?.mime) ? '사진을 보냈습니다' : `파일을 보냈습니다: ${f?.name || ''}`) });
+  let c = me.cards.at(-1);
+  if (c && c.who === who) { c.text.append(line); while (c.text.children.length > 4) c.text.children[1].remove(); }
+  else {
+    const text = el('div', { className: 'grow' }, el('b', { textContent: e.name }), line);
+    c = { who, text, n: el('div', { className: 'pop' }, avatar(e.uid, e.name), text) };
+    me.cards.push(c); me.box.append(c.n);
+    if (me.cards.length > 3) popOut(me, me.cards[0]);
+  }
+  clearTimeout(c.timer); c.timer = setTimeout(() => popOut(me, c), 6000);
+  popRoom();
+}
+async function popOut(me, c) { // 옅어지며 왼쪽으로 빠지고, 아래 것들이 그 자리로 미끄러져 올라온다
+  clearTimeout(c.timer); me.cards.splice(me.cards.indexOf(c), 1);
+  const h = c.n.offsetHeight + 'px'; c.n.style.minHeight = 0;
+  try {
+    await c.n.animate([{ height: h, marginBottom: '8px', opacity: 1, transform: 'none' }, { height: h, marginBottom: '8px', opacity: 0, transform: 'translateX(-28px)', offset: 0.6 }, { height: '0px', marginBottom: '0px', opacity: 0, transform: 'translateX(-28px)' }],
+      { duration: 700, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }).finished;
+  } catch {}
+  c.n.remove();
+  if (pops === me && !me.box.children.length) closePops(); else popRoom();
+}function popRoom() { if (over && P.overAt === 'tl') over.box.style.paddingTop = (pops ? pops.box.offsetHeight : 0) + 'px'; } // 말하는 사람 이름은 알림 아래로 비켜 준다
+function closePops() { if (pops) { const w = pops.win; pops = null; try { w.close(); } catch {} popRoom(); } }
+
+/* ---------- 업데이트 소식 ----------
+   새 기능을 넣으면 key 와 items 를 바꾼다. key 가 바뀐 뒤 처음 들어온 사람에게 한 번 뜬다. 사진은 public 폴더의 news-*.png */
+const NEWS = { key: '2026-12-24', items: [
+  ['chat', '게임 중에도 채팅이 보여요', '황스코드를 최소화하거나 전체 화면으로 게임을 하고 있으면, 왼쪽 위에 누가 무슨 말을 했는지 소리와 함께 떠요.', 'news-chat.png'],
+  ['fps', '프레임을 숫자 하나로', '방송을 볼 때 왼쪽 위에 지금 받고 있는 프레임이 나와요. PIP와 전체 화면에서도 보여요.', 'news-fps.png'],
+  ['sound', '마이크는 빼고 출력 소리만', '화면을 공유하면 게임, 영상, 음악 소리만 나가요. 따로 설정하지 않아도 내 목소리가 섞이지 않아요.', 'news-sound.png'],
+  ['pip', '마음대로 움직이는 PIP', '끌면 옮겨지고, 테두리를 잡으면 크기가 바뀌고, 더블클릭하면 전체 화면이 돼요. 마우스를 올리면 볼륨 바도 나와요.', 'news-pip.png'],
+  ['vol', '작은 목소리는 300%까지', '유독 작게 들리는 친구는 이름 아래 막대를 올려 주세요.', 'news-vol.png'],
+  ['bell', '새 버전은 채팅방에 공지로', '새 버전이 나오면 채팅방에 알려 드려요. 설정 → 앱에서 업데이트할 수 있어요.', 'news-notice.png'],
+] };
+const NEWS_ICON = {
+  chat: '<path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M8 9.5h8M8 12.5h5"/>',
+  fps: '<path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/>',
+  sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500z"/><path d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>',
+  pip: '<path d="M3 5h18v14H3z"/><path d="M12 12h6v4h-6z" fill="currentColor"/>',
+  vol: '<path d="M4 20v-4M9 20v-8M14 20V9M19 20V4"/>',
+  bell: '<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15zM10 20.500h4"/>',
+};
+if (!P.news && !P.name) { P.news = NEWS.key; save(); } // 처음 설치한 사람에게는 띄우지 않는다
+function showNews() {
+  if ($('dNews').open) return;
+  $('nVer').textContent = desktop ? 'v' + desktop.version : '';
+  $('nList').replaceChildren(...NEWS.items.map(([icon, title, text, img]) => {
+    const i = el('span', { className: 'ni' }); i.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NEWS_ICON[icon]}</svg>`;
+    return el('article', {}, i, el('div', {}, el('h3', { textContent: title }), el('p', { textContent: text }), el('img', { src: img, alt: title + ' 화면' })));
+  }));
+  $('dNews').showModal(); $('nList').scrollTop = 0;
 }
 
 /* ---------- 음성 ----------
@@ -531,48 +600,78 @@ async function openShare() {
   const [h0, f0] = quality();
   for (const x of document.querySelectorAll('[name=sH]')) x.checked = x.value === String(h0);
   for (const x of document.querySelectorAll('[name=sF]')) x.checked = x.value === String(f0);
-  apps = []; drawSounds(); setSound(0);
+  drawSounds();
   shareHint(); $('dShare').showModal();
   if (!desktop) return;
-  const got = await desktop.sources(), list = got.list;
-  apps = got.apps; drawSounds();
+  const list = await desktop.sources();
   $('srcs').replaceChildren(...list.sort((a, b) => b.screen - a.screen).map((s, i) => {
     const name = s.screen ? `화면 ${list.filter((x) => x.screen).length > 1 ? i + 1 : '전체'}` : s.name;
     const b = el('button', { type: 'button', title: name }, el('img', { src: s.thumb, alt: '' }), el('span', { textContent: name }));
-    b.onclick = () => { picked = s.id; setSound(s.pid); for (const x of $('srcs').children) x.classList.toggle('sel', x === b); };
-    if (i === 0) { picked = s.id; setSound(s.pid); b.classList.add('sel'); }
+    b.onclick = () => { picked = s.id; for (const x of $('srcs').children) x.classList.toggle('sel', x === b); };
+    if (i === 0) { picked = s.id; b.classList.add('sel'); }
     return b;
   }));
 }
-/* 보낼 소리: 한 프로그램만, PC 전체, 없음. PC 전체에는 이 PC가 되울리는 내 마이크 소리까지 들어가 목소리가 두 겹이 될 수 있다 */
-let apps = [];
+/* 보낼 소리. out: 프로그램들이 내는 소리만 모아 보낸다(마이크를 되울리는 소리는 빠진다), all: PC에서 나는 소리 전부 */
+const canOut = !!desktop && desktop.winBuild >= 22000;
 function drawSounds() {
-  $('sA').replaceChildren(...apps.map((a) => el('option', { value: String(a.pid), textContent: `${a.name.length > 46 ? a.name.slice(0, 45) + '…' : a.name} 소리만` })),
-    el('option', { value: 'all', textContent: 'PC 전체 소리' }), el('option', { value: 'none', textContent: '소리 없음' }));
-}
-function setSound(pid) { // 창을 고르면 그 창의 소리, 전체 화면이면 지난번에 고른 프로그램이 켜져 있을 때 그 소리
-  const last = apps.find((a) => a.exe === P.q.app), hit = apps.find((a) => a.pid === pid) || (pid ? null : last);
-  $('sA').value = P.q.a === false ? 'none' : hit ? String(hit.pid) : 'all'; soundHint();
+  $('sA').replaceChildren(...[canOut && ['out', '출력 소리만'], ['all', 'PC 전체 소리'], ['none', '소리 없음']].filter(Boolean).map(([value, textContent]) => el('option', { value, textContent })));
+  $('sA').value = P.q.a === false ? 'none' : canOut && P.q.snd !== 'all' ? 'out' : 'all'; soundHint();
 }
 function soundHint() {
-  $('aHint').textContent = $('sA').value === 'none' ? '화면만 보냅니다.' : $('sA').value !== 'all' ? '이 프로그램 소리만 보내서 내 목소리가 겹치지 않습니다.'
-    : apps.length ? '내 목소리가 두 번 들린다고 하면 위에서 게임을 골라 주세요.' : 'PC에서 나는 소리를 모두 보냅니다.';
+  $('aHint').textContent = { out: '게임, 영상, 음악 소리를 보냅니다. 내 마이크 소리는 섞이지 않습니다.', all: canOut ? 'PC가 되울리는 내 마이크 소리까지 들어가 목소리가 두 번 들릴 수 있습니다.' : 'PC에서 나는 소리를 모두 보냅니다.', none: '화면만 보냅니다.' }[$('sA').value];
 }
-$('sA').onchange = () => { soundHint(); shareHint(); };
+let mix = null; // {c, d, apps: pid -> {a, n}, want, busy}
+async function startMix() {
+  const c = new AudioContext({ sampleRate: 48000 }), m = mix = { c, d: c.createMediaStreamDestination(), apps: new Map(), want: [], busy: false };
+  c.resume().catch(() => {});
+  if (!(await desktop.sounds(true).catch(() => false))) { if (mix === m) stopMix(); return null; }
+  return m.d.stream.getAudioTracks()[0];
+}
+function stopMix() {
+  if (!mix) return;
+  const m = mix; mix = null; desktop.sounds(false).catch(() => {});
+  for (const x of m.apps.values()) if (x) x.a.stop();
+  m.c.close().catch(() => {});
+}
+async function syncMix(m) { // 새로 켠 게임은 더하고, 꺼진 프로그램은 뺀다
+  if (m.busy) return;
+  m.busy = true;
+  while (mix === m) {
+    for (const [pid, x] of m.apps) if (!m.want.includes(pid)) { if (x) { x.n.disconnect(); x.a.stop(); } m.apps.delete(pid); }
+    const next = m.want.find((p) => !m.apps.has(p));
+    if (next === undefined) break;
+    m.apps.set(next, null);
+    try { await desktop.grab(next); } catch (e) { console.warn('프로그램 소리', next, e); }
+  }
+  m.busy = false;
+}
+async function grabApp(pid) { // main.js 가 부른다
+  const m = mix;
+  if (!m) return;
+  const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 }, systemAudio: 'include' });
+  for (const t of s.getVideoTracks()) t.stop();
+  const a = s.getAudioTracks()[0];
+  if (!a) return;
+  if (mix !== m || !m.apps.has(pid)) return a.stop();
+  const n = m.c.createMediaStreamSource(new MediaStream([a]));
+  n.connect(m.d); m.apps.set(pid, { a, n });
+}
+if (desktop) desktop.onSounds((list) => { if (mix) { mix.want = list; syncMix(mix); } });$('sA').onchange = () => { soundHint(); shareHint(); };
 function shareHint() {
   const mb = Math.round(RATE[chosen().join()] * (P.q.b || 1) / 1e6 * 10) / 10;
   let t = `크게 보는 친구 한 명당 업로드 최대 ${mb}Mbps`;
-  if ($('sA').value !== 'none' && desktop && desktop.winBuild < 22000) t += '. Windows 10에서는 친구들 목소리가 공유 소리에 섞여 되돌아갈 수 있습니다.';
+  if ($('sA').value === 'all' && desktop && desktop.winBuild < 22000) t += '. Windows 10에서는 친구들 목소리가 공유 소리에 섞여 되돌아갈 수 있습니다.';
   $('sHint').textContent = t;
 }
 async function startShare() {
   if (desktop && !picked) return toast('공유할 화면을 골라 주세요.');
-  const [h, fps] = chosen(), snd = $('sA').value, wantA = snd !== 'none', one = apps.find((a) => String(a.pid) === snd);
-  P.q.q = `${h},${fps}`; P.q.a = wantA; if (wantA) P.q.app = one ? one.exe : ''; save();
+  const [h, fps] = chosen(), snd = $('sA').value, wantA = snd === 'all';
+  P.q.q = `${h},${fps}`; P.q.a = snd !== 'none'; if (P.q.a) P.q.snd = snd; save();
   $('dShare').close();
   let stream;
   try {
-    if (desktop && !(await desktop.pick(picked, one ? one.pid : wantA && 'all'))) throw new Error('선택한 창이 사라졌습니다');
+    if (desktop && !(await desktop.pick(picked, wantA))) throw new Error('선택한 창이 사라졌습니다');
     // 윈도우 타이머가 15.6ms 단위라 fps 그대로 요청하면 절반만 찍힌다. 두 배로 요청하고 보낼 때 fps 로 맞춘다
     stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: fps * 2, max: fps * 2 }, width: { max: Math.round(h * 16 / 9) }, height: { max: h } },
@@ -581,9 +680,14 @@ async function startShare() {
     });
   } catch (e) { return e.name === 'NotAllowedError' && !desktop ? null : toast('화면공유를 시작하지 못했습니다: ' + e.message, 6000); }
   if (!vc) return stream.getTracks().forEach((t) => t.stop());
+  if (snd === 'out') {
+    const t = await startMix();
+    if (!vc) { stopMix(); return stream.getTracks().forEach((x) => x.stop()); }
+    if (t) stream.addTrack(t); else toast('출력 소리를 잡지 못해 화면만 보냅니다. 보낼 소리에서 PC 전체 소리를 골라 다시 공유해 보세요.', 8000);
+  }
   const v = stream.getVideoTracks()[0], a = stream.getAudioTracks()[0];
   v.contentHint = fps >= 60 ? 'motion' : 'detail';
-  if (a) { a.contentHint = 'music'; if (desktop && !one && a.getSettings().restrictOwnAudio === false) toast('이 PC에서는 친구들 목소리도 공유 소리에 섞입니다.', 6000); }
+  if (a) { a.contentHint = 'music'; if (desktop && wantA && a.getSettings().restrictOwnAudio === false) toast('이 PC에서는 친구들 목소리도 공유 소리에 섞입니다.', 6000); }
   else if (wantA) toast('소리는 공유되지 않고 화면만 공유됩니다.');
   share = { stream, h, fps, codec: P.q.c || 'H264', mult: Number(P.q.b || 1), label: `${h}p ${fps}프레임` };
   v.onended = stopShare; viewers.clear(); sound('live');
@@ -591,7 +695,7 @@ async function startShare() {
 }
 function stopShare() {
   if (!share) return;
-  const s = share; share = null; viewers.clear();
+  const s = share; share = null; viewers.clear(); stopMix();
   s.stream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   for (const p of [...pcs.values()]) if (p.kind === 'out') closePc(p, true, true);
   sendVoice(); renderAll();
@@ -634,7 +738,7 @@ async function openPip(s) {
   Object.assign(tip.style, { position: 'fixed', left: '50%', bottom: '14px', transform: 'translateX(-50%)', display: 'none', color: '#07110e', background: '#6ff0c8', padding: '6px 12px', borderRadius: '6px', font: '700 13px "Malgun Gothic",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none' });
   video.muted = true; video.autoplay = true; video.srcObject = w.stream;
   const fps = d.createElement('div');
-  Object.assign(fps.style, { position: 'fixed', left: '10px', top: '10px', color: '#edf4f1', background: '#07110eb3', padding: '3px 8px', borderRadius: '6px', font: '700 12px "Malgun Gothic",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', userSelect: 'none', fontVariantNumeric: 'tabular-nums' });
+  Object.assign(fps.style, { position: 'fixed', left: '10px', top: '10px', color: '#6ff0c8', font: '900 26px/1 "Segoe UI Black","Arial Black",sans-serif', textShadow: '0 0 3px #07110e,0 1px 6px #07110e', pointerEvents: 'none', userSelect: 'none' });
   fps.hidden = true;
   d.body.replaceChildren(video, tip, fps); pipVolume(d, s);
   pip = { sid: s, win, video, tip, fps, full: false };
@@ -717,9 +821,9 @@ async function openOverlay() {
   if (!win) return;
   const box = win.document.createElement('div');
   Object.assign(win.document.body.style, { margin: 0, overflow: 'hidden', background: 'transparent' });
-  Object.assign(box.style, { display: 'flex', flexDirection: 'column', gap: '4px', alignItems: P.overAt[1] === 'r' ? 'flex-end' : 'flex-start', justifyContent: P.overAt[0] === 'b' ? 'flex-end' : 'flex-start', height: '100vh' });
+  Object.assign(box.style, { display: 'flex', flexDirection: 'column', gap: '4px', boxSizing: 'border-box', alignItems: P.overAt[1] === 'r' ? 'flex-end' : 'flex-start', justifyContent: P.overAt[0] === 'b' ? 'flex-end' : 'flex-start', height: '100vh', transition: 'padding-top .3s' });
   win.document.body.replaceChildren(box);
-  over = { win, box, key: '' };
+  over = { win, box, key: '' }; popRoom();
 }
 function closeOverlay() { if (over) { try { over.win.close(); } catch {} over = null; } }
 function drawOverlay(names) {
@@ -1030,9 +1134,9 @@ setInterval(async () => { // 실제로 오가는 화질 표시
       p.info = { w: s.frameWidth, h: s.frameHeight, fps: Math.round(s.framesPerSecond || 0), mbps: Number(mbps), codec, impl: s.encoderImplementation || s.decoderImplementation, hw: s.powerEfficientEncoder ?? s.powerEfficientDecoder, limit: s.qualityLimitationReason };
       const line = `${s.frameHeight || 0}p ${p.info.fps}프레임, ${mbps}Mbps`;
       if (p.kind === 'in') {
-        const t = tiles.get(p.peer), set = /(\d+)프레임/.exec(userOf(p.peer)?.share || ''); // 지금 받는 프레임 / 방송하는 사람이 고른 프레임
+        const t = tiles.get(p.peer);
         if (t && t.st) t.st.textContent = line;
-        for (const n of [t && t.fps, pip && pip.sid === p.peer && pip.fps]) if (n) { n.textContent = `${p.info.fps}${set ? ' / ' + set[1] : ''} 프레임`; n.hidden = false; }
+        for (const n of [t && t.fps, pip && pip.sid === p.peer && pip.fps]) if (n) { n.textContent = p.info.fps; n.hidden = false; }
       }
       else mine.push(`${userOf(p.peer)?.name || ''} ${p.mode === 'off' ? '쉬는 중' : line + ` · ${codec} ${p.info.hw ? '그래픽카드' : 'CPU'}` + (s.qualityLimitationReason === 'cpu' ? ' · PC 성능 부족' : s.qualityLimitationReason === 'bandwidth' ? ' · 인터넷 속도 부족' : '')}`);
     }
@@ -1135,7 +1239,7 @@ $('bLeave').onclick = leaveVoice;
 $('bShare').onclick = openShare;
 $('bSet').onclick = openSettings;
 $('sGo').onclick = startShare;
-for (const x of document.querySelectorAll('[name=sH],[name=sF],#sA')) x.onchange = shareHint;
+for (const x of document.querySelectorAll('[name=sH],[name=sF]')) x.onchange = shareHint;
 // 닫기(X)를 눌렀을 때 묻는 창
 if (desktop) desktop.onAskClose(() => { if (!$('dQuit').open) $('dQuit').showModal(); });
 for (const [id, what] of [['qHide', 'hide'], ['qQuit', 'quit']]) $(id).onclick = () => { $('dQuit').close(); desktop.closeAs(what); };
@@ -1156,8 +1260,10 @@ $('file').onchange = () => { sendFiles([...$('file').files]); $('file').value = 
 $('text').onpaste = (e) => { if (e.clipboardData.files.length) { e.preventDefault(); sendFiles([...e.clipboardData.files]); } };
 document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); if (!$('app').hidden && e.dataTransfer.files.length) sendFiles([...e.dataTransfer.files]); };
-window.onfocus = () => { if (!$('app').hidden) { renderMsgs(); renderSide(); } };
-window.addEventListener('pagehide', () => { for (const p of [...pcs.values()]) closePc(p, true, true); send({ t: 'bye' }); if (ws) ws.close(); if (pip) pip.win.close(); closeOverlay(); });
+$('dNews').onclose = () => { P.news = NEWS.key; save(); };
+$('oNews').onclick = () => { $('dSet').close(); showNews(); };
+window.onfocus = () => { if (!document.fullscreenElement) closePops(); if (!$('app').hidden) { renderMsgs(); renderSide(); } };
+window.addEventListener('pagehide', () => { for (const p of [...pcs.values()]) closePc(p, true, true); send({ t: 'bye' }); if (ws) ws.close(); if (pip) pip.win.close(); closeOverlay(); closePops(); });
 
 $('inUrl').value = P.url || (location.protocol.startsWith('http') ? location.origin : '');
 for (const n of document.querySelectorAll('.pc')) n.hidden = !desktop;

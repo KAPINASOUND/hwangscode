@@ -3,7 +3,7 @@ const { app, BrowserWindow, ipcMain, session, desktopCapturer, shell, Menu, scre
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
-const { execFile } = require('child_process');
+const { spawn } = require('child_process');
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.setAppUserModelId('app.hwangscode.desktop');
@@ -18,23 +18,64 @@ const PAGE_URL = 'hwangs://app/index.html';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff': 'font/woff' };
 protocol.registerSchemesAsPrivileged([{ scheme: 'hwangs', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 let win, tray, quitting = false, sources = new Map(), sounds = new Set(), picked = null;
-/* 켜져 있는 프로그램 목록과, 창 번호가 어느 프로그램 것인지. 한 프로그램의 소리만 공유할 때 쓴다 (Windows 11) */
-const APPS = `$ProgressPreference='SilentlyContinue'
-Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public class HwWin{delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);public static string All(){var s=new StringBuilder();EnumWindows((h,l)=>{uint p;if(IsWindowVisible(h)){GetWindowThreadProcessId(h,out p);s.Append(h.ToInt64()+":"+p+" ");}return true;},IntPtr.Zero);return s.ToString();}}'
-$a=@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object { @{ pid=$_.Id; exe=$_.ProcessName; name=$_.MainWindowTitle } })
-[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress @{ wins=[HwWin]::All(); apps=$a })))`;
 const build = Number(os.release().split('.')[2]) || 0;
-const NOAPP = /^(explorer|ApplicationFrameHost|TextInputHost|SystemSettings|Hwangscode)$/i;
-const programs = () => new Promise((done) => {
-  if (process.platform !== 'win32' || build < 22000) return done({ wins: new Map(), apps: [] });
+/* 화면 공유의 "출력 소리만": 소리를 내는 프로그램을 지켜보다가 하나씩 따로 잡는다 (Windows 11).
+   윈도우가 마이크를 되울리는 소리(svchost)와 아래 이름의 마이크, 믹서 프로그램은 뺀다. 그래서 내 목소리가 공유 소리에 섞이지 않는다 */
+const NOSOUND = '^(svchost|audiodg|explorer|Hwangscode|obs(32|64)?|voicemeeter.*|VBCABLE.*|NVIDIA Broadcast.*|NVIDIA RTX Voice.*|SteelSeries.*|WaveLink.*|GoXLR.*|Rtk.*|RAVCpl64|Nahimic.*|Razer.*|lghub.*|iCUE.*|Voicemod.*|krisp.*|AudioRelay.*)$';
+const LISTEN = `$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition 'using System;using System.Collections.Generic;using System.Linq;using System.Runtime.InteropServices;using System.Text.RegularExpressions;
+public class HwSnd{
+[ComImport,Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]class Mm{}
+[ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IEn{[PreserveSig]int All(int f,int m,out ICo c);}
+[ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface ICo{[PreserveSig]int Count(out uint n);[PreserveSig]int Item(uint i,out IDe d);}
+[ComImport,Guid("D666063F-1587-4E43-81F1-B948E807363F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IDe{[PreserveSig]int Activate(ref Guid g,int c,IntPtr p,[MarshalAs(UnmanagedType.IUnknown)]out object o);}
+[ComImport,Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface IMa{void a();void b();[PreserveSig]int Sessions(out ISe e);}
+[ComImport,Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface ISe{[PreserveSig]int Count(out int n);[PreserveSig]int Get(int i,[MarshalAs(UnmanagedType.IUnknown)]out object s);}
+[ComImport,Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]interface ISc{void a();void b();void c();void d();void e();void f();void g();void h();void i();void j();void k();[PreserveSig]int Pid(out uint p);[PreserveSig]int IsSystem();}
+[StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct Pe{public uint size,use,pid;public IntPtr heap;public uint mod,threads,parent;public int pri;public uint flags;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)]public string exe;}
+[DllImport("kernel32.dll")]static extern IntPtr CreateToolhelp32Snapshot(uint f,uint p);
+[DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern bool Process32FirstW(IntPtr h,ref Pe e);
+[DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern bool Process32NextW(IntPtr h,ref Pe e);
+[DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);
+static HashSet<uint> seen=new HashSet<uint>();
+public static string List(string no,uint own){
+var par=new Dictionary<uint,uint>();var name=new Dictionary<uint,string>();
+var h=CreateToolhelp32Snapshot(2,0);var pe=new Pe();pe.size=(uint)Marshal.SizeOf(typeof(Pe));
+for(bool ok=Process32FirstW(h,ref pe);ok;ok=Process32NextW(h,ref pe)){par[pe.pid]=pe.parent;name[pe.pid]=Regex.Replace(pe.exe,"[.]exe$","",RegexOptions.IgnoreCase);}
+CloseHandle(h);if(!par.ContainsKey(own))return null;
+ICo co;var en=(IEn)new Mm();
+if(en.All(0,1,out co)==0){uint n;co.Count(out n);for(uint i=0;i<n;i++)try{IDe d;co.Item(i,out d);object o;var g=typeof(IMa).GUID;if(d.Activate(ref g,23,IntPtr.Zero,out o)!=0)continue;ISe se;if(((IMa)o).Sessions(out se)!=0)continue;int k;se.Count(out k);for(int j=0;j<k;j++){object x;if(se.Get(j,out x)!=0)continue;var c=(ISc)x;uint p;c.Pid(out p);if(p!=0&&c.IsSystem()!=0)seen.Add(p);}}catch(Exception){}}
+seen.RemoveWhere(p=>!par.ContainsKey(p));
+Func<uint,List<uint>> up=p=>{var l=new List<uint>();uint q;while(par.TryGetValue(p,out q)&&q!=0&&l.Count<40&&!l.Contains(q)){l.Add(q);p=q;}return l;};
+var bad=seen.Where(p=>Regex.IsMatch(name[p],no,RegexOptions.IgnoreCase)||up(p).Contains(own)).ToList();bad.Add(own);
+var block=new HashSet<uint>(bad.Concat(bad.SelectMany(up)));
+var good=seen.Where(p=>!block.Contains(p)).ToList();
+var r=good.Where(p=>!up(p).Any(q=>good.Contains(q))).OrderBy(p=>p).Select(p=>p.ToString()).ToArray();
+GC.Collect();return "="+string.Join(",",r);}}' -ReferencedAssemblies System.Core
+$last=''
+while($true){ $x=[HwSnd]::List('${NOSOUND}',${process.pid}); if($null -eq $x){ break }; if($x -ne $last){ $last=$x; [Console]::Out.WriteLine($x); [Console]::Out.Flush() }; Start-Sleep -Milliseconds 1200 }`;
+let listener = null;
+function stopSounds() { if (listener) { const p = listener; listener = null; sounds = new Set(); p.kill(); } }
+function startSounds() {
+  stopSounds();
+  if (process.platform !== 'win32' || build < 22000) return false;
   const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  execFile(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(APPS, 'utf16le').toString('base64')], { windowsHide: true, timeout: 8000, maxBuffer: 4e6 }, (err, o) => {
-    try {
-      const r = JSON.parse(Buffer.from(String(o).trim(), 'base64').toString('utf8')), apps = r.apps.filter((a) => !NOAPP.test(a.exe)), ok = new Set(apps.map((a) => a.pid));
-      done({ apps, wins: new Map(r.wins.trim().split(' ').map((x) => x.split(':')).filter((x) => ok.has(Number(x[1]))).map((x) => [x[0], Number(x[1])])) });
-    } catch (e) { console.warn('프로그램 목록', err || e); done({ wins: new Map(), apps: [] }); }
+  return new Promise((done) => {
+    const p = listener = spawn(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(LISTEN, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const fail = () => { if (listener === p) stopSounds(); done(false); }, t = setTimeout(fail, 9000);
+    let buf = '';
+    p.on('error', fail); p.on('exit', fail);
+    p.stdout.on('data', (d) => {
+      const rows = (buf += d).split(/\r?\n/); buf = rows.pop();
+      for (const r of rows) if (r[0] === '=' && listener === p) {
+        clearTimeout(t);
+        const list = r.slice(1).split(',').filter(Boolean).map(Number); sounds = new Set(list);
+        if (win) win.webContents.send('sounds', list);
+        done(true);
+      }
+    });
   });
-});
+}
 const fromApp = (e) => !!e.senderFrame && e.senderFrame.url.split(/[?#]/)[0] === PAGE_URL;
 
 function createWindow() {
@@ -55,10 +96,16 @@ function createWindow() {
     if (frameName === 'overlay' && url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: {
       frame: false, transparent: true, show: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, resizable: false, hasShadow: false,
       title: '황스코드 말하는 사람', ...overBounds(), webPreferences: { backgroundThrottling: false } } };
+    if (/^alert\d+$/.test(frameName) && url === 'about:blank') { // 채팅 알림: 주 모니터 왼쪽 위
+      const a = screen.getPrimaryDisplay().bounds;
+      return { action: 'allow', overrideBrowserWindowOptions: {
+        frame: false, transparent: true, show: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, resizable: false, hasShadow: false,
+        title: '황스코드 알림', x: a.x + 16, y: a.y + 16, width: 420, height: 460, webPreferences: { backgroundThrottling: false } } };
+    }
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('did-create-window', (w, d) => { if (d.frameName === 'pip') setupPip(w); if (d.frameName === 'overlay') setupOverlay(w); });
+  win.webContents.on('did-create-window', (w, d) => { if (d.frameName === 'pip') setupPip(w); if (d.frameName === 'overlay' || /^alert\d+$/.test(d.frameName)) setupOverlay(w); });
   win.on('close', (e) => { if (!quitting) { e.preventDefault(); askClose(); } });
   win.on('closed', () => { win = null; if (pip && !pip.isDestroyed()) pip.close(); });
 }
@@ -87,7 +134,7 @@ ipcMain.on('close-as', (e, what) => { if (fromApp(e)) closeAs(what); });
 /* ---------- 말하는 사람 이름 표시 ---------- */
 let overAt = 'tl';
 function overBounds() {
-  const a = screen.getPrimaryDisplay().bounds, width = 210, height = 180, gap = 16;
+  const a = screen.getPrimaryDisplay().bounds, width = 210, height = 640, gap = 16;
   return { width, height, x: overAt[1] === 'r' ? a.x + a.width - width - gap : a.x + gap, y: overAt[0] === 'b' ? a.y + a.height - height - gap : a.y + gap };
 }
 function setupOverlay(w) {
@@ -170,10 +217,10 @@ app.whenReady().then(() => {
   ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
 
   ipcMain.handle('sources', async (e) => {
-    if (!fromApp(e)) return { list: [], apps: [] };
-    const [list, pr] = await Promise.all([desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }), programs()]);
-    sources = new Map(list.map((s) => [s.id, s])); sounds = new Set(pr.apps.map((a) => a.pid));
-    return { apps: pr.apps, list: list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL(), screen: s.id.startsWith('screen:'), pid: s.id.startsWith('window:') ? pr.wins.get(s.id.split(':')[1]) || 0 : 0 })) };
+    if (!fromApp(e)) return [];
+    const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
+    sources = new Map(list.map((s) => [s.id, s]));
+    return list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL(), screen: s.id.startsWith('screen:') }));
   });
   ipcMain.handle('pip-prepare', (e, o) => { if (fromApp(e)) readOpt(o); });
   ipcMain.on('pip-set', (e, o) => {
@@ -207,9 +254,15 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('pick', (e, id, audio) => {
     if (!fromApp(e) || !sources.has(id)) return false;
-    // audio: false 소리 없음, 'all' PC 전체, 숫자면 그 프로그램 소리만
-    picked = { video: sources.get(id), audio: audio === 'all' ? 'loopback' : sounds.has(audio) ? 'applicationLoopback:' + audio : null };
+    picked = { video: sources.get(id), audio: audio ? 'loopback' : null };
     return true;
+  });
+  ipcMain.handle('sounds', (e, on) => { if (!fromApp(e)) return false; if (on) return startSounds(); stopSounds(); return true; });
+  // 프로그램 하나의 소리 잡기. 영상은 필요 없어 앱 화면을 대신 주고 바로 끈다. 버튼을 누른 것으로 쳐야 허락되므로 여기서 부른다
+  ipcMain.handle('grab', (e, pid) => {
+    if (!fromApp(e) || !sounds.has(pid)) return false;
+    picked = { video: e.senderFrame, audio: 'applicationLoopback:' + pid };
+    return e.sender.executeJavaScript(`grabApp(${pid})`, true);
   });
   ses.setDisplayMediaRequestHandler((req, cb) => {
     const p = picked; picked = null;
@@ -266,5 +319,5 @@ function setupUpdate() {
 app.on('before-quit', () => { quitting = true; });
 ipcMain.on('build', (e) => { e.returnValue = build; });
 app.on('second-instance', showWin);
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => { globalShortcut.unregisterAll(); stopSounds(); });
 app.on('window-all-closed', () => app.quit());
