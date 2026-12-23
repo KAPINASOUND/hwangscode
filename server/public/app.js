@@ -265,7 +265,8 @@ async function changeMic() {
   if (!(await openMic())) return toast('이 마이크를 열 수 없습니다.');
   for (const p of pcs.values()) if (p.kind === 'voice') { const s = p.pc.getSenders()[0]; if (s) s.replaceTrack(out); }
 }
-function toggleMute() { mute = !mute; if (!mute) deaf = false; applyMute(); applyAllAudio(); sendVoice(); beep(mute ? 390 : 620); renderSide(); }
+function toggleMute() { mute = deaf ? false : !mute; if (!mute) deaf = false; applyMute(); applyAllAudio(); sendVoice(); beep(mute ? 390 : 620); renderSide(); }
+function toggleDeaf() { deaf = !deaf; applyMute(); applyAllAudio(); sendVoice(); renderSide(); }
 async function setHotkey() {
   if (desktop && !(await desktop.muteKey(vc ? P.key : ''))) toast('음소거 단축키를 다른 프로그램이 쓰고 있습니다. 설정에서 바꿔 주세요.', 6000);
 }
@@ -669,25 +670,18 @@ function renderMsgs(force) {
 /* ---------- 왼쪽 목록 ---------- */
 let sideLate = false;
 function renderSide() {
-  const last = {};
-  for (const e of evs.values()) if (e.type === 'msg' && e.uid !== uid) last[e.data.ch] = Math.max(last[e.data.ch] || 0, e.ts);
-  const list = [];
-  for (const [kind, title] of [['voice', '음성방'], ['text', '채팅방']]) {
-    const add = el('button', { type: 'button', textContent: '＋', title: `${title} 만들기`, ariaLabel: `${title} 만들기` });
-    add.onclick = () => chanDialog(null, kind);
-    list.push(el('div', { className: 'sec' }, title, add));
-    for (const c of chans.values()) {
-      if (c.kind !== kind) continue;
-      const on = kind === 'text' ? c.id === curCh : c.id === vc;
-      const isNew = kind === 'text' && (last[c.id] || 0) > (P.read[c.id] || 0) && !(on && document.hasFocus());
-      const n = users.filter((u) => u.vc === c.id);
-      const go = el('button', { type: 'button', className: 'go' }, el('span', { className: 'nm', textContent: c.name }), kind === 'voice' && n.length > 0 && el('span', { className: 'cnt', textContent: `${n.length}명` }), isNew && el('span', { className: 'new', ariaLabel: '새 메시지' }));
-      if (n.length) go.title = n.map((u) => u.name).join(', ');
-      go.onclick = kind === 'text' ? () => { curCh = c.id; limit = 150; renderMsgs(true); renderSide(); $('text').focus(); } : () => joinVoice(c.id);
-      const ed = el('button', { type: 'button', className: 'ed', textContent: '수정', ariaLabel: `${c.name} 수정` });
-      ed.onclick = () => chanDialog(c);
-      list.push(el('div', { className: `ch ${kind}` + (on ? ' on' : '') }, go, ed), ...n.map((u) => member(u, on)));
-    }
+  const add = el('button', { type: 'button', textContent: '＋', title: '음성방 만들기', ariaLabel: '음성방 만들기' });
+  add.onclick = () => chanDialog(null, 'voice');
+  const list = [el('div', { className: 'sec' }, '음성방', add)];
+  for (const c of chans.values()) { // 채팅은 하나만 쓰므로 목록에는 음성방만 보인다
+    if (c.kind !== 'voice') continue;
+    const on = c.id === vc, n = users.filter((u) => u.vc === c.id);
+    const go = el('button', { type: 'button', className: 'go' }, el('span', { className: 'nm', textContent: c.name }), n.length > 0 && el('span', { className: 'cnt', textContent: `${n.length}명` }));
+    if (n.length) go.title = n.map((u) => u.name).join(', ');
+    go.onclick = () => joinVoice(c.id);
+    const ed = el('button', { type: 'button', className: 'ed', textContent: '수정', ariaLabel: `${c.name} 수정` });
+    ed.onclick = () => chanDialog(c);
+    list.push(el('div', { className: 'ch voice' + (on ? ' on' : '') }, go, ed), ...n.map((u) => member(u, on)));
   }
   const idle = users.filter((u) => !u.vc); // 접속만 하고 음성방에는 없는 친구
   if (idle.length) list.push(el('div', { className: 'sec' }, `접속 중 ${idle.length}명`), ...idle.map((u) => member(u, false)));
@@ -695,19 +689,33 @@ function renderSide() {
   sideLate = !!a && a.type === 'range' && $('side').contains(a) && a.matches(':active');
   if (!sideLate) $('side').replaceChildren(...list);
   $('bJoin').hidden = !!vc;
-  for (const id of ['bMute', 'bDeaf', 'bShare', 'bLeave']) $(id).hidden = !vc;
+  for (const id of ['bShare', 'bLeave']) $(id).hidden = !vc;
   $('bShare').textContent = share ? '공유 중지' : '내 화면 공유';
-  $('bMute').textContent = mute ? '마이크 켜기' : '마이크 끄기'; $('bMute').ariaPressed = mute;
-  $('bDeaf').textContent = deaf ? '소리 켜기' : '소리 끄기'; $('bDeaf').ariaPressed = deaf;
+}
+const ICON = {
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
+  head: '<path d="M4 17v-4a8 8 0 0 1 16 0v4"/><path d="M4 14h3v6H5a1 1 0 0 1-1-1zM20 14h-3v6h2a1 1 0 0 0 1-1z"/>',
+};
+function iconBtn(kind, off, title, fn) { // 꺼져 있으면 빨간색에 짝대기가 그어진다. fn 이 없으면 보기만 하는 표시(친구)
+  const b = fn ? el('button', { type: 'button', className: 'ic', title, ariaLabel: title }) : el('span', { className: 'ic see', role: 'img', title, ariaLabel: title });
+  b.classList.toggle('cut', off);
+  b.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[kind]}${off ? '<path d="M3 3l18 18"/>' : ''}</svg>`;
+  if (fn) b.onclick = fn;
+  return b;
 }
 function member(u, on) { // 음성방 이름 밑에 뜨는 한 사람. on: 내가 들어가 있는 방
   const me = u.sid === sid, p = on && !me ? find('voice', u.sid) : null;
+  if (me && on) u = { ...u, mute, deaf }; // 내 상태는 서버를 기다리지 않고 바로 보여 준다
   const wait = on && !me && (!p || p.pc.connectionState !== 'connected');
   const st = wait ? '연결 중' : u.deaf ? '소리 꺼짐' : u.mute ? '마이크 꺼짐' : u.share ? '화면 공유 중' : '';
   const n = el('div', { className: 'mem' + (u.mute || u.deaf ? ' off' : '') + (wait ? ' wait' : '') },
     el('div', { className: 'l' }, el('span', { className: 'av', textContent: [...u.name][0], ariaHidden: 'true' }),
       el('span', { className: 'nm', textContent: u.name + (me ? ' (나)' : ''), title: u.name }),
-      p && !wait && el('span', { className: 'ms', textContent: p.rtt != null ? `${p.rtt}ms` : '', title: '친구 PC까지 다녀오는 시간' })),
+      p && !wait && el('span', { className: 'ms', textContent: p.rtt != null ? `${p.rtt}ms` : '', title: '친구 PC까지 다녀오는 시간' }),
+      me && on && iconBtn('mic', mute || deaf, mute || deaf ? '마이크 켜기' : '마이크 끄기', toggleMute),
+      me && on && iconBtn('head', deaf, deaf ? '소리 켜기' : '소리 끄기', toggleDeaf),
+      !me && u.vc && iconBtn('mic', u.mute || u.deaf, u.mute || u.deaf ? '마이크 꺼짐' : '마이크 켜짐'),
+      !me && u.vc && iconBtn('head', u.deaf, u.deaf ? '소리 꺼짐' : '소리 켜짐')),
     st && el('div', { className: 'st', textContent: st }),
     on && !me && volume(P.vols, u, '음량'));
   n.dataset.sid = u.sid; return n;
@@ -852,8 +860,6 @@ $('loginForm').onsubmit = (e) => { e.preventDefault(); if ('Notification' in win
 $('inCode').oninput = () => { $('inCode').value = $('inCode').value.replace(/\D/g, ''); };
 $('again').onclick = () => { wantOnline = false; if (ws) ws.close(); $('login').classList.remove('busy'); status(''); };
 $('bJoin').onclick = () => joinVoice([...chans.values()].find((c) => c.kind === 'voice').id);
-$('bMute').onclick = toggleMute;
-$('bDeaf').onclick = () => { deaf = !deaf; applyMute(); applyAllAudio(); sendVoice(); renderSide(); };
 $('bLeave').onclick = leaveVoice;
 $('bShare').onclick = openShare;
 $('bSet').onclick = openSettings;

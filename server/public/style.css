@@ -89,6 +89,10 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 .mem .av{flex:none;width:26px;height:26px;border-radius:50%;background:var(--up2);display:grid;place-content:center;font-size:13px;font-weight:700}
 .mem .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mem .ms{flex:none;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}
+.mem .ic{flex:none;display:grid;place-content:center;width:30px;min-height:30px;padding:0;background:none}
+.mem .ic.see{width:18px;color:var(--sub)}
+.mem button.ic:hover{background:var(--line)}
+.mem .ic.cut{color:var(--red)}
 .mem .st{color:var(--sub);font-size:13px;padding-left:34px}
 .mem input[type=range]{display:block;width:calc(100% - 34px);height:18px;margin-left:34px}
 .mem.off .nm,.mem.wait .nm{color:var(--sub)}
