@@ -20,8 +20,10 @@ jobs:
           node-version: 22
       - run: npm version "1.1.${{ github.run_number }}" --no-git-tag-version
       - run: npm install
-      # 만든 exe 를 Releases 에 올린다. 친구들 앱은 여기서 새 버전을 받는다
-      - run: npx electron-builder --win --x64 --publish always -c.publish.provider=github -c.publish.owner="${{ github.repository_owner }}" -c.publish.repo="${{ github.event.repository.name }}" -c.publish.releaseType=release
+      - run: npx electron-builder --win --x64 --publish never -c.publish.provider=github -c.publish.owner="${{ github.repository_owner }}" -c.publish.repo="${{ github.event.repository.name }}"
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      # 다 만든 뒤 세 파일을 한꺼번에 Releases 에 올린다. 친구들 앱은 여기서 새 버전을 받는다
+      - run: gh release create "v1.1.${{ github.run_number }}" dist/Hwangscode-Setup.exe dist/Hwangscode-Setup.exe.blockmap dist/latest.yml --target "${{ github.sha }}" --title "1.1.${{ github.run_number }}" --notes "" --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
