@@ -15,7 +15,7 @@ function toast(t, ms = 3500) {
 }
 
 /* ---------- 저장되는 설정 ---------- */
-const P = Object.assign({ secret: rid() + rid(), name: '', url: '', pass: '', mic: '', out: '', voice: 'basic', gate: 'auto', gateAt: 35, over: true, overAt: 'tl', key: 'Control+Shift+M', auto: true, vols: {}, svols: {}, read: {}, q: {} },
+const P = Object.assign({ secret: rid() + rid(), name: '', url: '', pass: '', mic: '', out: '', voice: 'basic', gate: 'auto', gateAt: 35, over: true, overAt: 'tl', key: 'Control+Shift+M', auto: true, cols: {}, vols: {}, svols: {}, read: {}, q: {} },
   (() => { try { return JSON.parse(localStorage.hwangs || '{}'); } catch { return {}; } })());
 P.pip = Object.assign({ corner: 'tr', size: '480', fps: 60, op: 100, bounds: null }, P.pip);
 const save = () => { try { localStorage.hwangs = JSON.stringify(P); } catch {} };
@@ -644,6 +644,23 @@ const nearEnd = () => { const m = $('msgs'); return m.scrollHeight - m.scrollTop
 const toEnd = () => { $('msgs').scrollTop = $('msgs').scrollHeight; };
 const inCh = (id) => [...evs.values()].filter((e) => e.type === 'msg' && e.data.ch === id).sort((a, b) => a.ts - b.ts);
 
+/* 프로필: 이름 첫 글자 + 사람마다 다른 색. 한 번 정한 색은 이 PC에 기억한다 */
+const COLORS = ['#FFB454', '#7FB2FF', '#C79BFF', '#FF8FB8', '#F2E05C', '#5CD0E6', '#A6D854', '#FF9A7A', '#D2B48C', '#9AA8FF'];
+function colorOf(id) {
+  if (P.cols[id] == null) {
+    let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    const n = COLORS.length, used = new Set(Object.values(P.cols));
+    let i = h % n; for (let k = 0; k < n; k++) if (!used.has((h + k) % n)) { i = (h + k) % n; break; } // 안 쓴 색부터
+    P.cols[id] = i; save();
+  }
+  return COLORS[P.cols[id] % COLORS.length];
+}
+function avatar(id, name) {
+  const n = el('span', { className: 'av', textContent: [...name][0] || '?', ariaHidden: 'true' });
+  n.style.background = colorOf(id); return n;
+}
+const dayOf = (ts) => new Date(ts).toDateString(), minOf = (ts) => Math.floor(ts / 60e3);
+
 function renderMsgs(force) {
   const c = chans.get(curCh);
   if (!c) return;
@@ -652,16 +669,22 @@ function renderMsgs(force) {
   const all = inCh(curCh), out = [];
   if (all.length > limit) { const b = el('button', { type: 'button', textContent: '이전 대화 더 보기' }); b.onclick = () => { limit += 200; const h = $('msgs').scrollHeight; renderMsgs(); $('msgs').scrollTop = $('msgs').scrollHeight - h; }; out.push(b); }
   if (!all.length) out.push(el('p', { className: 'empty', textContent: '아직 대화가 없습니다. 첫 메시지를 남겨 보세요.' }));
-  let prev = null;
-  for (const e of all.slice(-limit)) {
-    const first = !prev || prev.uid !== e.uid || e.ts - prev.ts > 5 * 60e3;
-    const n = el('div', { className: 'm' + (first ? ' first' : '') });
-    if (first) n.append(el('div', { className: 'h' }, el('b', { textContent: e.name, className: e.uid === uid ? 'mine' : '' }), el('time', { textContent: new Date(e.ts).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })));
-    if (e.data.text) n.append(el('div', { className: 'b' }, ...linkify(e.data.text)));
-    if (e.data.file) n.append(fileView(e.data.file));
-    if (e.uid === uid) { const x = el('button', { type: 'button', className: 'x', textContent: '삭제' }); x.onclick = () => send({ t: 'del', id: e.id }); n.append(x); }
-    out.push(n); prev = e;
-  }
+  const list = all.slice(-limit);
+  list.forEach((e, i) => { // 카톡처럼 친구는 왼쪽(프로필, 이름), 나는 오른쪽
+    const prev = list[i - 1], next = list[i + 1], me = e.uid === uid;
+    const newDay = !prev || dayOf(prev.ts) !== dayOf(e.ts);
+    const first = newDay || prev.uid !== e.uid || e.ts - prev.ts > 5 * 60e3;
+    if (newDay) out.push(el('div', { className: 'day' }, el('span', { textContent: new Date(e.ts).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }) })));
+    const last = !next || next.uid !== e.uid || minOf(next.ts) !== minOf(e.ts); // 같은 시각에 이어 보낸 것은 마지막에만 시간을 적는다
+    const time = last && el('time', { textContent: new Date(e.ts).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) });
+    const body = el('div', { className: 'k' }, e.data.text && el('div', { className: 'b' }, ...linkify(e.data.text)), e.data.file && fileView(e.data.file));
+    const n = el('div', { className: 'm' + (first ? ' first' : '') + (me ? ' me' : '') });
+    if (me) {
+      const x = el('button', { type: 'button', className: 'x', textContent: '삭제' }); x.onclick = () => send({ t: 'del', id: e.id });
+      n.append(el('div', { className: 'ln' }, x, time, body));
+    } else n.append(first ? avatar(e.uid, e.name) : el('span', { className: 'av none' }), el('div', { className: 'c' }, first && el('div', { className: 'h', textContent: e.name }), el('div', { className: 'ln' }, body, time)));
+    out.push(n);
+  });
   $('msgs').replaceChildren(...out);
   if (stick) toEnd();
   if (all.length && document.hasFocus()) { P.read[curCh] = all.at(-1).ts; save(); }
@@ -709,7 +732,7 @@ function member(u, on) { // 음성방 이름 밑에 뜨는 한 사람. on: 내�
   const wait = on && !me && (!p || p.pc.connectionState !== 'connected');
   const st = wait ? '연결 중' : u.deaf ? '소리 꺼짐' : u.mute ? '마이크 꺼짐' : u.share ? '화면 공유 중' : '';
   const n = el('div', { className: 'mem' + (u.mute || u.deaf ? ' off' : '') + (wait ? ' wait' : '') },
-    el('div', { className: 'l' }, el('span', { className: 'av', textContent: [...u.name][0], ariaHidden: 'true' }),
+    el('div', { className: 'l' }, avatar(u.uid, u.name),
       el('span', { className: 'nm', textContent: u.name + (me ? ' (나)' : ''), title: u.name }),
       p && !wait && el('span', { className: 'ms', textContent: p.rtt != null ? `${p.rtt}ms` : '', title: '친구 PC까지 다녀오는 시간' }),
       me && on && iconBtn('mic', mute || deaf, mute || deaf ? '마이크 켜기' : '마이크 끄기', toggleMute),
