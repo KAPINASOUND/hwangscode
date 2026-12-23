@@ -109,7 +109,7 @@ function onServer(m) {
       clearInterval(pingTimer); pingTimer = setInterval(() => send({ t: 'ping' }), 30000);
       const have = new Set(m.events.map((e) => e.id));
       const extra = m.full ? [] : [...evs.values()].filter((e) => !have.has(e.id));
-      merge(m.events);
+      merge(m.events); fetchNew();
       for (let i = 0, part = [], size = 0; i <= extra.length; i++) { // 서버가 잃어버린 기록 되돌려 주기
         const len = i < extra.length ? JSON.stringify(extra[i]).length : 0;
         if (part.length && (i === extra.length || part.length >= 300 || size + len > 250000)) { send({ t: 'seed', list: part }); part = []; size = 0; }
@@ -121,7 +121,7 @@ function onServer(m) {
       users = m.list; if (vc && !chans.has(vc)) leaveVoice();
       syncPeers(); roomCheck(); renderSide(); renderStage(); break;
     case 'events': {
-      const fresh = merge(m.list);
+      const fresh = merge(m.list); fetchNew();
       if (!m.old) for (const e of fresh) if (e.type === 'msg' && e.uid !== uid) notify(e);
       renderAll(); break;
     }
@@ -224,6 +224,20 @@ function notify(e) {
   }
 }
 
+/* 새 버전 공지가 오면 4시간을 기다리지 않고 바로 받아 둔다. 설치는 전처럼 앱을 껐다 켤 때 한다 */
+let fetched = '';
+async function fetchNew() {
+  if (!desktop) return;
+  const num = (v) => v.replace('v', '').split('.').reduce((a, x) => a * 1e4 + Number(x), 0);
+  const top = [...evs.values()].filter((e) => e.data.notice).map(noticeVer).filter(Boolean).sort((a, b) => num(a) - num(b)).at(-1);
+  if (!top || top === fetched || num(top) <= num(desktop.version)) return;
+  fetched = top;
+  for (let i = 0; i < 5 && fetched === top; i++) { // 인터넷이 잠깐 불안하면 1분 간격으로 다시 해 본다
+    const { state } = await desktop.checkUpdate().catch(() => ({ state: 'fail' }));
+    if (state !== 'fail' && state !== 'latest') return;
+    await new Promise((ok) => setTimeout(ok, 60e3));
+  }
+}
 const noticeVer = (e) => (/v\d+(\.\d+)*/.exec(e.data.text) || [''])[0];
 /* 게임 위 왼쪽 위에 뜨는 채팅 알림. 클릭은 뒤의 게임으로 통과한다. 같은 사람이 이어서 보내면 한 장에 모은다 */
 let pops = null, popNo = 0;
@@ -270,7 +284,8 @@ function closePops() { if (pops) { const w = pops.win; pops = null; try { w.clos
 
 /* ---------- 업데이트 소식 ----------
    새 기능을 넣으면 key 와 items 를 바꾼다. key 가 바뀐 뒤 처음 들어온 사람에게 한 번 뜬다. 사진은 public 폴더의 news-*.png */
-const NEWS = { key: '2026-12-24-4', items: [
+const NEWS = { key: '2026-12-24-5', items: [
+  ['bell', '새 버전은 알아서 바로', '새 버전이 나오면 공지가 뜨고, 황스코드가 바로 받아 둬요. 쓰던 앱은 꺼지지 않고, 다음에 껐다 켜면 새 버전이 돼요.', 'news-notice.png'],
   ['pip', 'PIP에 닫기 버튼', 'PIP에 마우스를 올리면 오른쪽 위에 X가 나와요. 누르면 PIP만 닫히고, 화면은 황스코드 안에서 계속 볼 수 있어요. 끌어서 옮기기, 테두리로 크기 바꾸기, 더블클릭 전체 화면도 그대로예요.', 'news-pip.png'],
   ['voice', '게임 중에도 끊기지 않는 목소리', '게임이 컴퓨터를 많이 쓰거나 인터넷이 흔들려도 목소리가 덜 밀리고 덜 끊겨요. 따로 설정할 건 없어요.'],
   ['duo', '두 명 화면을 동시 시청', '한 음성방에서 2명까지 함께 공유할 수 있어요. 한 명씩 골라 보거나, 동시 시청을 누르면 반반으로 나눠 보여 줘요.', 'news-duo.png'],
@@ -279,7 +294,7 @@ const NEWS = { key: '2026-12-24-4', items: [
   ['fps', '프레임을 숫자 하나로', '방송을 볼 때 왼쪽 위에 지금 받고 있는 프레임이 나와요. PIP와 전체 화면에서도 보여요.', 'news-fps.png'],
   ['sound', '마이크는 빼고 출력 소리만', '화면을 공유하면 게임, 영상, 음악 소리만 나가요. 따로 설정하지 않아도 내 목소리가 섞이지 않아요.', 'news-sound.png'],
 
-  ['bell', '새 버전은 공지로', '새 버전이 나오면 왼쪽 위 알림과 채팅방 공지로 알려 드려요. 공지에서 설정 → 앱을 누르면 바로 열려요.', 'news-notice.png'],
+
   ['door', '친구가 있는 음성방이 반짝', '친구가 음성방에 있으면 민트빛이 천천히 들어왔다 나가요. 그 방을 누르면 바로 들어가요.', 'news-join.png'],
 ] };
 const NEWS_ICON = {
