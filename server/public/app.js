@@ -270,14 +270,15 @@ function closePops() { if (pops) { const w = pops.win; pops = null; try { w.clos
 
 /* ---------- 업데이트 소식 ----------
    새 기능을 넣으면 key 와 items 를 바꾼다. key 가 바뀐 뒤 처음 들어온 사람에게 한 번 뜬다. 사진은 public 폴더의 news-*.png */
-const NEWS = { key: '2026-12-24-3', items: [
+const NEWS = { key: '2026-12-24-4', items: [
+  ['pip', 'PIP에 닫기 버튼', 'PIP에 마우스를 올리면 오른쪽 위에 X가 나와요. 누르면 PIP만 닫히고, 화면은 황스코드 안에서 계속 볼 수 있어요. 끌어서 옮기기, 테두리로 크기 바꾸기, 더블클릭 전체 화면도 그대로예요.', 'news-pip.png'],
   ['voice', '게임 중에도 끊기지 않는 목소리', '게임이 컴퓨터를 많이 쓰거나 인터넷이 흔들려도 목소리가 덜 밀리고 덜 끊겨요. 따로 설정할 건 없어요.'],
   ['duo', '두 명 화면을 동시 시청', '한 음성방에서 2명까지 함께 공유할 수 있어요. 한 명씩 골라 보거나, 동시 시청을 누르면 반반으로 나눠 보여 줘요.', 'news-duo.png'],
   ['vol', '목소리도 게임 소리도 200%까지', '작게 들리면 막대를 올려 주세요. 가운데 눈금이 100%이고, 지나갈 때 한 번 걸려서 맞추기 쉬워요.', 'news-vol.png'],
   ['chat', '게임 중에도 채팅이 보여요', '황스코드를 최소화하거나 전체 화면으로 게임을 하고 있으면, 왼쪽 위에 누가 무슨 말을 했는지 소리와 함께 떠요.', 'news-chat.png'],
   ['fps', '프레임을 숫자 하나로', '방송을 볼 때 왼쪽 위에 지금 받고 있는 프레임이 나와요. PIP와 전체 화면에서도 보여요.', 'news-fps.png'],
   ['sound', '마이크는 빼고 출력 소리만', '화면을 공유하면 게임, 영상, 음악 소리만 나가요. 따로 설정하지 않아도 내 목소리가 섞이지 않아요.', 'news-sound.png'],
-  ['pip', '마음대로 움직이는 PIP', '끌면 옮겨지고, 테두리를 잡으면 크기가 바뀌고, 더블클릭하면 전체 화면이 돼요. 마우스를 올리면 볼륨 바도 나와요.', 'news-pip.png'],
+
   ['bell', '새 버전은 공지로', '새 버전이 나오면 왼쪽 위 알림과 채팅방 공지로 알려 드려요. 공지에서 설정 → 앱을 누르면 바로 열려요.', 'news-notice.png'],
   ['door', '친구가 있는 음성방이 반짝', '친구가 음성방에 있으면 민트빛이 천천히 들어왔다 나가요. 그 방을 누르면 바로 들어가요.', 'news-join.png'],
 ] };
@@ -806,22 +807,29 @@ function pipMouse(d) { // 가운데를 끌면 옮기고, 테두리를 끌면 크
   };
   d.body.style.userSelect = 'none';
   d.onpointerdown = (e) => {
-    if (e.button || !pip || pip.full || e.target.closest('.vol')) return;
+    if (e.button || !pip || pip.full || e.target.closest('.vol,.shut')) return;
     from = { x: e.screenX, y: e.screenY }; moved = !!edge(e); d.body.setPointerCapture(e.pointerId); desktop.pipDrag('start', edge(e));
   };
   d.onpointermove = (e) => {
-    if (!from) { const g = e.target.closest('.vol') ? '' : edge(e); d.body.style.cursor = g ? g + '-resize' : 'default'; return; }
+    if (!from) { const g = e.target.closest('.vol,.shut') ? '' : edge(e); d.body.style.cursor = g ? g + '-resize' : 'default'; return; }
     moved ||= Math.hypot(e.screenX - from.x, e.screenY - from.y) >= 4; // 더블클릭하다 살짝 밀린 것은 무시
     if (moved) desktop.pipDrag('move');
   };
   d.onpointerup = d.onpointercancel = d.onlostpointercapture = () => { if (from && moved) desktop.pipDrag('end'); from = null; };
-  d.ondblclick = (e) => { if (pip && !e.target.closest('.vol')) desktop.pipFull(!pip.full); };
+  d.ondblclick = (e) => { if (pip && !e.target.closest('.vol,.shut')) desktop.pipFull(!pip.full); };
   d.onkeydown = (e) => { if (e.key === 'Escape' && pip && pip.full) desktop.pipFull(false); };
 }
-function pipVolume(d, s) { // 마우스를 올리면 오른쪽에 뜨는 세로 볼륨 바. 큰 화면의 '게임 소리' 와 같은 값이다
+function pipVolume(d, s) { // 마우스를 올리면 오른쪽에 뜨는 X(PIP만 닫기)와 세로 볼륨 바. 볼륨은 큰 화면의 '게임 소리' 와 같은 값이다
+  const shut = d.createElement('button');
+  Object.assign(shut, { type: 'button', className: 'shut', title: 'PIP 닫기', ariaLabel: 'PIP 닫기', onclick: closePip });
+  shut.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  Object.assign(shut.style, { position: 'fixed', right: '18px', top: '8px', width: '32px', height: '32px', padding: 0, border: 0, display: 'grid', placeContent: 'center', borderRadius: '10px', background: '#07110ed9', color: '#edf4f1', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s,background .15s,color .15s', cursor: 'pointer' });
+  shut.onpointerenter = () => Object.assign(shut.style, { background: '#ff8a73', color: '#07110e' });
+  shut.onpointerleave = () => Object.assign(shut.style, { background: '#07110ed9', color: '#edf4f1' });
+  d.body.append(shut);
   const u = userOf(s), id = u ? u.uid : '', box = d.createElement('div'), r = d.createElement('input'), n = d.createElement('span'), rail = d.createElement('div'), tick = d.createElement('div');
   box.className = 'vol';
-  Object.assign(box.style, { position: 'fixed', right: '14px', top: '50%', transform: 'translateY(-50%)', height: 'min(190px, 76vh)', width: '40px', boxSizing: 'border-box', padding: '10px 0 7px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', borderRadius: '10px', background: '#07110ed9', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s', cursor: 'default' });
+  Object.assign(box.style, { position: 'fixed', right: '14px', top: '46px', bottom: '8px', margin: 'auto 0', height: 'min(190px, calc(100vh - 54px))', width: '40px', boxSizing: 'border-box', padding: '10px 0 7px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', borderRadius: '10px', background: '#07110ed9', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s', cursor: 'default' });
   Object.assign(r, { type: 'range', min: 0, max: VOL_MAX, ariaLabel: '볼륨' }); notch(r);
   Object.assign(rail.style, { position: 'relative', flex: 1, minHeight: 0, width: '26px' });
   Object.assign(tick.style, { position: 'absolute', left: 0, right: 0, top: 'calc(50% - 1px)', height: '2px', borderRadius: '1px', background: '#edf4f1' });
@@ -830,7 +838,7 @@ function pipVolume(d, s) { // 마우스를 올리면 오른쪽에 뜨는 세로 
   rail.append(tick, r); box.append(rail, n); d.body.append(box);
   const draw = () => { n.textContent = r.value; };
   let timer, held = false;
-  const show = (on) => { box.style.opacity = on ? 1 : 0; box.style.pointerEvents = on ? 'auto' : 'none'; };
+  const show = (on) => { for (const x of [box, shut]) { x.style.opacity = on ? 1 : 0; x.style.pointerEvents = on ? 'auto' : 'none'; } };
   const wake = () => {
     if (box.style.opacity !== '1') { r.value = volOf(P.svols, id); draw(); show(true); }
     clearTimeout(timer); timer = setTimeout(() => { if (!held) show(false); }, 2000); // 가만히 두면 사라진다
