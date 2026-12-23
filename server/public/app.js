@@ -270,7 +270,8 @@ function closePops() { if (pops) { const w = pops.win; pops = null; try { w.clos
 
 /* ---------- 업데이트 소식 ----------
    새 기능을 넣으면 key 와 items 를 바꾼다. key 가 바뀐 뒤 처음 들어온 사람에게 한 번 뜬다. 사진은 public 폴더의 news-*.png */
-const NEWS = { key: '2026-12-24-2', items: [
+const NEWS = { key: '2026-12-24-3', items: [
+  ['voice', '게임 중에도 끊기지 않는 목소리', '게임이 컴퓨터를 많이 쓰거나 인터넷이 흔들려도 목소리가 덜 밀리고 덜 끊겨요. 따로 설정할 건 없어요.'],
   ['duo', '두 명 화면을 동시 시청', '한 음성방에서 2명까지 함께 공유할 수 있어요. 한 명씩 골라 보거나, 동시 시청을 누르면 반반으로 나눠 보여 줘요.', 'news-duo.png'],
   ['vol', '목소리도 게임 소리도 200%까지', '작게 들리면 막대를 올려 주세요. 가운데 눈금이 100%이고, 지나갈 때 한 번 걸려서 맞추기 쉬워요.', 'news-vol.png'],
   ['chat', '게임 중에도 채팅이 보여요', '황스코드를 최소화하거나 전체 화면으로 게임을 하고 있으면, 왼쪽 위에 누가 무슨 말을 했는지 소리와 함께 떠요.', 'news-chat.png'],
@@ -281,6 +282,7 @@ const NEWS = { key: '2026-12-24-2', items: [
   ['door', '친구가 있는 음성방이 반짝', '친구가 음성방에 있으면 민트빛이 천천히 들어왔다 나가요. 그 방을 누르면 바로 들어가요.', 'news-join.png'],
 ] };
 const NEWS_ICON = {
+  voice: '<path d="M9 4h6v9a3 3 0 0 1-6 0z"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500V21"/>',
   duo: '<path d="M3 5h18v14H3zM12 5v14"/>',
   door: '<path d="M14 4h5v16h-5"/><path d="M4 12h10M10 8l4 4-4 4"/>',
   chat: '<path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M8 9.5h8M8 12.5h5"/>',
@@ -296,7 +298,7 @@ function showNews() {
   $('nVer').textContent = desktop ? 'v' + desktop.version : '';
   $('nList').replaceChildren(...NEWS.items.map(([icon, title, text, img]) => {
     const i = el('span', { className: 'ni' }); i.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NEWS_ICON[icon]}</svg>`;
-    return el('article', {}, i, el('div', {}, el('h3', { textContent: title }), el('p', { textContent: text }), el('img', { src: img, alt: title + ' 화면' })));
+    return el('article', {}, i, el('div', {}, el('h3', { textContent: title }), el('p', { textContent: text }), img && el('img', { src: img, alt: title + ' 화면' })));
   }));
   $('dNews').showModal(); $('nList').scrollTop = 0;
 }
@@ -391,7 +393,7 @@ async function joinVoice(ch) {
     if (!mic) {
       if (!(await openMic())) toast('마이크를 쓸 수 없어 듣기만 가능합니다. 설정에서 마이크를 확인해 주세요.', 6000);
     }
-    vc = ch; roomCheck(); sendVoice(); syncPeers(); beep(520, 780); setHotkey(); openOverlay(); renderAll();
+    vc = ch; roomCheck(); sendVoice(); syncPeers(); beep(520, 780); setHotkey(); if (desktop) desktop.inCall(true); openOverlay(); renderAll();
   } finally { joining = false; }
 }
 function leaveVoice() {
@@ -399,7 +401,7 @@ function leaveVoice() {
   for (const p of [...pcs.values()]) closePc(p, true, true);
   watching.clear(); closePip();
   vc = null; hear(false); roomCheck(); sendVoice();
-  stopMic(); meter(); setHotkey(); closeOverlay();
+  stopMic(); meter(); setHotkey(); closeOverlay(); if (desktop) desktop.inCall(false);
   beep(520, 390); renderAll();
 }
 async function changeMic() {
@@ -420,7 +422,7 @@ async function setHotkey() {
    out/in: 화면 보내기/받기. 보겠다고 누른 사람에게만 만든다. */
 function newPc(kind, peer, pid) {
   const pc = new RTCPeerConnection({ iceServers: ice, bundlePolicy: 'max-bundle' });
-  const p = { pid, kind, peer, pc, q: Promise.resolve(), audio: null, stats: {} };
+  const p = { pid, kind, peer, pc, at: Date.now(), q: Promise.resolve(), audio: null, stats: {} };
   pcs.set(pid, p);
   pc.onicecandidate = (e) => e.candidate && sig(peer, { pid, ice: e.candidate });
   pc.onconnectionstatechange = () => {
@@ -494,7 +496,11 @@ function syncPeers() {
     if (Date.now() - p.absent > 15000) { closePc(p); if (p.kind === 'out') viewers.delete(p.peer); }
   }
   roomCheck();
-  for (const s of here) if (sid < s && !find('voice', s)) callVoice(s);
+  for (const s of here) if (sid < s) {
+    const p = find('voice', s); // 거는 신호나 대답이 중간에 사라지면 영영 기다리게 되므로 6초 뒤 다시 건다
+    if (p && p.pc.signalingState === 'have-local-offer' && Date.now() - p.at > 6000) closePc(p, true);
+    if (!find('voice', s)) callVoice(s);
+  }
   for (const [s, w] of watching) {
     const u = userOf(s);
     if (here.has(s) && u.share) {
@@ -512,6 +518,7 @@ function addMic(pc) {
 function callVoice(peer) {
   const p = newPc('voice', peer, rid());
   if (!addMic(p.pc)) p.pc.addTransceiver('audio', { direction: 'recvonly' });
+  twice(p.pc);
   offer(p, 'voice');
 }
 const offer = (p, kind) => queue(p, async () => { await p.pc.setLocalDescription(); sig(p.peer, { pid: p.pid, kind, sdp: p.pc.localDescription }); });
@@ -534,7 +541,7 @@ function onSig(from, d) {
     const p = newPc(kind, from, d.pid);
     return queue(p, async () => {
       await p.pc.setRemoteDescription({ type: 'offer', sdp: kind === 'voice' ? short(d.sdp.sdp) : d.sdp.sdp });
-      if (kind === 'voice') addMic(p.pc);
+      if (kind === 'voice') { addMic(p.pc); twice(p.pc); }
       const a = await p.pc.createAnswer();
       if (kind === 'in') a.sdp = stereo(a.sdp);
       await p.pc.setLocalDescription(a);
@@ -555,6 +562,13 @@ function onSig(from, d) {
     if (p.kind === 'in' && d.left) unwatch(from);
     renderStage(); renderSide();
   }
+}
+/* 목소리 조각마다 바로 앞 조각을 한 번 더 실어 보내서(RED), 인터넷에서 조각이 사라져도 다음 조각으로 채운다 */
+function twice(pc) {
+  try {
+    const all = RTCRtpReceiver.getCapabilities('audio').codecs, red = (c) => /\/red$/i.test(c.mimeType);
+    if (all.some(red)) for (const t of pc.getTransceivers()) t.setCodecPreferences([...all.filter(red), ...all.filter((c) => !red(c))]);
+  } catch (e) { console.warn('음성 이중 전송', e); }
 }
 /* 음성을 20ms 대신 10ms 단위로 잘라 보내기 */
 const short = (sdp) => sdp.replace(/a=ptime:.*\r\n/g, '').replace(/(a=rtpmap:\d+ opus.*\r\n)/i, '$1a=ptime:10\r\n');
