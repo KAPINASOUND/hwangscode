@@ -667,6 +667,7 @@ function renderMsgs(force) {
 }
 
 /* ---------- 왼쪽 목록 ---------- */
+let sideLate = false;
 function renderSide() {
   const last = {};
   for (const e of evs.values()) if (e.type === 'msg' && e.uid !== uid) last[e.data.ch] = Math.max(last[e.data.ch] || 0, e.ts);
@@ -685,36 +686,31 @@ function renderSide() {
       go.onclick = kind === 'text' ? () => { curCh = c.id; limit = 150; renderMsgs(true); renderSide(); $('text').focus(); } : () => joinVoice(c.id);
       const ed = el('button', { type: 'button', className: 'ed', textContent: '수정', ariaLabel: `${c.name} 수정` });
       ed.onclick = () => chanDialog(c);
-      list.push(el('div', { className: `ch ${kind}` + (on ? ' on' : '') }, go, ed));
+      list.push(el('div', { className: `ch ${kind}` + (on ? ' on' : '') }, go, ed), ...n.map((u) => member(u, on)));
     }
   }
-  $('side').replaceChildren(...list);
-  renderSeats();
+  const idle = users.filter((u) => !u.vc); // 접속만 하고 음성방에는 없는 친구
+  if (idle.length) list.push(el('div', { className: 'sec' }, `접속 중 ${idle.length}명`), ...idle.map((u) => member(u, false)));
+  const a = document.activeElement; // 음량을 끄는 중에는 다시 그리지 않고, 놓은 뒤에 그린다
+  sideLate = !!a && a.type === 'range' && $('side').contains(a) && a.matches(':active');
+  if (!sideLate) $('side').replaceChildren(...list);
   $('bJoin').hidden = !!vc;
   for (const id of ['bMute', 'bDeaf', 'bShare', 'bLeave']) $(id).hidden = !vc;
   $('bShare').textContent = share ? '공유 중지' : '내 화면 공유';
   $('bMute').textContent = mute ? '마이크 켜기' : '마이크 끄기'; $('bMute').ariaPressed = mute;
   $('bDeaf').textContent = deaf ? '소리 켜기' : '소리 끄기'; $('bDeaf').ariaPressed = deaf;
 }
-function renderSeats() {
-  const a = document.activeElement; // 음량을 끄는 중에는 다시 그리지 않는다
-  if (a && a.type === 'range' && $('seats').contains(a) && a.matches(':active')) return;
-  const list = vc ? users.filter((u) => u.vc === vc) : users;
-  const seats = list.map((u) => {
-    const me = u.sid === sid, p = vc && !me ? find('voice', u.sid) : null;
-    const wait = vc && !me && (!p || p.pc.connectionState !== 'connected');
-    const st = wait ? '연결 중' : u.deaf ? '소리 꺼짐' : u.mute ? '마이크 꺼짐' : u.share ? '화면 공유 중' : !vc ? (u.vc ? `${chans.get(u.vc)?.name || '음성방'}에서 통화 중` : '접속 중') : me ? '나' : '듣는 중';
-    const n = el('div', { className: 'seat' + (u.mute || u.deaf ? ' off' : '') + (wait ? ' wait' : '') }, el('div', { className: 'who', textContent: u.name, title: u.name }),
-      el('div', { className: 'st' }, el('span', { textContent: st + (me && st !== '나' ? ' (나)' : '') }), p && p.rtt != null && el('span', { className: 'ms', textContent: `${p.rtt}ms`, title: '친구 PC까지 다녀오는 시간' })),
-      vc && !me && volume(P.vols, u, '음량'));
-    n.dataset.sid = u.sid; return n;
-  });
-  for (let i = seats.length; i < 5; i++) {
-    if (i > list.length) { seats.push(el('div', { className: 'seat empty', ariaHidden: 'true' })); continue; }
-    const b = el('button', { type: 'button', className: 'seat empty' }, el('span', { className: 'who', textContent: '빈자리' }), el('span', { className: 'st', textContent: '링크 주소 복사' }));
-    b.onclick = invite; seats.push(b);
-  }
-  $('seats').replaceChildren(...seats);
+function member(u, on) { // 음성방 이름 밑에 뜨는 한 사람. on: 내가 들어가 있는 방
+  const me = u.sid === sid, p = on && !me ? find('voice', u.sid) : null;
+  const wait = on && !me && (!p || p.pc.connectionState !== 'connected');
+  const st = wait ? '연결 중' : u.deaf ? '소리 꺼짐' : u.mute ? '마이크 꺼짐' : u.share ? '화면 공유 중' : '';
+  const n = el('div', { className: 'mem' + (u.mute || u.deaf ? ' off' : '') + (wait ? ' wait' : '') },
+    el('div', { className: 'l' }, el('span', { className: 'av', textContent: [...u.name][0], ariaHidden: 'true' }),
+      el('span', { className: 'nm', textContent: u.name + (me ? ' (나)' : ''), title: u.name }),
+      p && !wait && el('span', { className: 'ms', textContent: p.rtt != null ? `${p.rtt}ms` : '', title: '친구 PC까지 다녀오는 시간' })),
+    st && el('div', { className: 'st', textContent: st }),
+    on && !me && volume(P.vols, u, '음량'));
+  n.dataset.sid = u.sid; return n;
 }
 async function invite() {
   try { await navigator.clipboard.writeText(base); toast('링크 주소를 복사했습니다. 비밀번호 4자리는 따로 알려 주세요.', 5000); } catch { toast('복사하지 못했습니다'); }
@@ -723,6 +719,7 @@ function volume(store, u, label) {
   const r = el('input', { type: 'range', min: 0, max: 100, ariaLabel: `${u.name} ${label}` });
   r.value = store[u.uid] ?? 100;
   r.oninput = () => { store[u.uid] = Number(r.value); save(); applyAllAudio(); };
+  r.onchange = () => setTimeout(() => { if (sideLate) renderSide(); });
   return r;
 }
 let chanEdit = null;
@@ -777,7 +774,7 @@ setInterval(async () => { // 실제로 오가는 화질 표시
     if (p.kind === 'voice') {
       for (const s of rep.values()) if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime != null) {
         p.rtt = Math.max(1, Math.round(s.currentRoundTripTime * 1000));
-        const m = $('seats').querySelector(`[data-sid="${p.peer}"] .ms`); m ? (m.textContent = `${p.rtt}ms`) : renderSeats();
+        const m = $('side').querySelector(`[data-sid="${p.peer}"] .ms`); if (m) m.textContent = `${p.rtt}ms`;
       }
       continue;
     }
@@ -803,7 +800,7 @@ setInterval(() => { // 말하는 사람 표시
   const talk = new Set();
   if (mic && !mute && !deaf && level > threshold()) talk.add(sid);
   for (const p of pcs.values()) if (p.kind === 'voice') for (const r of p.pc.getReceivers()) if ((r.getSynchronizationSources()[0]?.audioLevel || 0) > 0.012) talk.add(p.peer);
-  for (const n of $('seats').querySelectorAll('[data-sid]')) n.classList.toggle('talk', talk.has(n.dataset.sid));
+  for (const n of $('side').querySelectorAll('[data-sid]')) n.classList.toggle('talk', talk.has(n.dataset.sid));
   drawOverlay(document.hasFocus() ? [] : users.filter((u) => u.sid !== sid && talk.has(u.sid)).map((u) => u.name)); // 황스코드를 보고 있을 때는 숨긴다
 }, 120);
 
