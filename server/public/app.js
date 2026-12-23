@@ -239,38 +239,82 @@ async function fetchNew() {
   }
 }
 const noticeVer = (e) => (/v\d+(\.\d+)*/.exec(e.data.text) || [''])[0];
-/* 게임 위 왼쪽 위에 뜨는 채팅 알림. 클릭은 뒤의 게임으로 통과한다. 같은 사람이 이어서 보내면 한 장에 모은다 */
-let pops = null, popNo = 0;
-function pop(e) {
+/* 게임 위 왼쪽 위에 뜨는 채팅 알림. 누르면 황스코드 창이 뜨고, 알림이 없는 곳은 클릭이 뒤의 게임으로 통과한다. 같은 사람이 이어서 보내면 한 장에 모은다 */
+let pops = null, popNo = 0, popLive = false;
+function popBox() {
   if (!pops) {
     const win = window.open('about:blank', 'alert' + ++popNo);
-    if (!win) return;
+    if (!win) return null;
     const d = win.document, css = d.createElement('link'), box = d.createElement('div');
     d.title = '황스코드 알림'; css.rel = 'stylesheet'; css.href = new URL('style.css', location.href).href;
     d.documentElement.style.colorScheme = 'normal'; d.body.style.background = 'transparent';
     d.head.append(css); box.className = 'pops'; d.body.replaceChildren(box); pops = { win, box, cards: [] };
     new win.ResizeObserver(popRoom).observe(box);
   }
-  const me = pops, f = e.data.file, who = e.uid;
+  return pops;
+}
+const popIcon = (d) => { const ic = el('span', { className: 'av' }); ic.innerHTML = `<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`; return ic; };
+function popMore(me) { if (me.cards.length > 3) popOut(me, me.cards.find((c) => c.who !== 'get')); } // 받는 중 알림은 다 받을 때까지 남긴다
+function popWait(me, c) { clearTimeout(c.timer); if (c.who !== 'get') c.timer = setTimeout(() => popOut(me, c), 6000); }
+function popClick(me, c) { c.at = Date.now(); c.n.onclick = () => { if (Date.now() - c.at < 500 || !me.cards.includes(c)) return; c.go(); popOut(me, c); }; } // 뜨는 순간 우연히 누른 것은 넘긴다
+/* 업데이트 알림 */
+function popGo(who, kind, icon, title, sub, go) {
+  const me = popBox(); if (!me) return null;
+  const c = { who, go, n: el('div', { className: `pop go ${kind}` }, icon, el('div', { className: 'grow' }, el('b', { textContent: title }), sub)) };
+  popClick(me, c);
+  const get = who === 'notice' && me.cards.find((x) => x.who === 'get');
+  if (get) { me.cards.splice(me.cards.indexOf(get), 0, c); get.n.before(c.n); } else { me.cards.push(c); me.box.append(c.n); }
+  popMore(me); popWait(me, c); popRoom();
+  return c;
+}
+/* 새 버전 받는 중 → 업데이트 완료. 황스코드를 보고 있을 때는 왼쪽 아래 칸이 보여 주므로 띄우지 않는다 */
+const looking = () => document.hasFocus() && !document.fullscreenElement;
+let getQuiet = 0;
+const getCard = () => pops && pops.cards.find((c) => c.who === 'get');
+const openApp = () => { getQuiet = Date.now() + 1500; desktop.showWin(); };
+function popPct(n) {
+  let c = getCard();
+  if (!c) {
+    if (looking() || Date.now() < getQuiet) return;
+    c = popGo('get', 'get', el('span', { className: 'av' }, el('i')), '새 버전 받는 중', el('progress', { max: 100 }), openApp);
+    if (!c) return;
+  }
+  c.n.querySelector('i').textContent = n; c.n.querySelector('progress').value = n;
+}
+async function popReady() {
+  const c = getCard(), me = pops;
+  if (c) { popPct(100); await new Promise((ok) => setTimeout(ok, 300)); }
+  if (!looking()) { sound('chat'); popGo('ready', 'up', popIcon('M5 12.5l5 5L19 7'), '업데이트 완료', el('p', { textContent: '클릭하여 다시 시작해 주세요' }), () => desktop.install()); }
+  if (c) { await new Promise((ok) => setTimeout(ok, 350)); if (me.cards.includes(c)) popOut(me, c); }
+}
+let hot = null;
+function popAt(x, y) { // 마우스가 누를 수 있는 알림 위에 있으면 클릭을 받고, 조금 더 오래(15초) 남는다
+  const n = pops && x >= 0 && pops.win.document.elementFromPoint(x, y)?.closest('.go'), c = (n && pops.cards.find((k) => k.n === n)) || null;
+  if (c === hot) return;
+  if (hot) { hot.n.classList.remove('hot'); if (pops && pops.cards.includes(hot)) popWait(pops, hot); }
+  if (c) { c.n.classList.add('hot'); clearTimeout(c.timer); const me = pops; if (c.who !== 'get') c.timer = setTimeout(() => popOut(me, c), 15e3); }
+  if (!c !== !hot) desktop.alertHit(!!c);
+  hot = c;
+}
+function pop(e) {
+  if (e.data.notice) return popGo('notice', 'up', popIcon('M12 4v11M7 10.5l5 5 5-5M5 20h14'), '새 버전이 나왔습니다', el('p', { textContent: noticeVer(e) }), openApp);
+  const me = popBox(); if (!me) return;
+  const f = e.data.file, who = e.uid;
   const line = el('p', { textContent: e.data.text.slice(0, 200) || (/^image\//.test(f?.mime) ? '사진을 보냈습니다' : `파일을 보냈습니다: ${f?.name || ''}`) });
   let c = me.cards.at(-1);
-  if (e.data.notice) { // 새 버전: 친구 말과 헷갈리지 않게 통째로 민트색
-    const ic = el('span', { className: 'av' }); ic.innerHTML = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>';
-    c = { who, n: el('div', { className: 'pop up' }, ic, el('div', { className: 'grow' }, el('b', { textContent: `새 버전 ${noticeVer(e)}`.trim() }), el('p', { textContent: '설정 → 앱에서 업데이트하세요' }))) };
-    me.cards.push(c); me.box.append(c.n);
-    if (me.cards.length > 3) popOut(me, me.cards[0]);
-  } else if (c && c.who === who) { c.text.append(line); while (c.text.children.length > 4) c.text.children[1].remove(); }
+  if (c && c.who === who) { c.text.append(line); while (c.text.children.length > 4) c.text.children[1].remove(); }
   else {
     const text = el('div', { className: 'grow' }, el('b', { textContent: e.name }), line);
-    c = { who, text, n: el('div', { className: 'pop' }, avatar(e.uid, e.name), text) };
+    c = { who, text, go: openApp, n: el('div', { className: 'pop go' }, avatar(e.uid, e.name), text) };
+    popClick(me, c);
     me.cards.push(c); me.box.append(c.n);
-    if (me.cards.length > 3) popOut(me, me.cards[0]);
+    popMore(me);
   }
-  clearTimeout(c.timer); c.timer = setTimeout(() => popOut(me, c), 6000);
-  popRoom();
+  popWait(me, c); popRoom();
 }
 async function popOut(me, c) { // 옅어지며 왼쪽으로 빠지고, 아래 것들이 그 자리로 미끄러져 올라온다
-  clearTimeout(c.timer); me.cards.splice(me.cards.indexOf(c), 1);
+  clearTimeout(c.timer); if (!me.cards.includes(c)) return; // 이미 나간 알림
+  me.cards.splice(me.cards.indexOf(c), 1); c.n.classList.remove('go');
   const h = c.n.offsetHeight + 'px'; c.n.style.minHeight = 0;
   try {
     await c.n.animate([{ height: h, marginBottom: '8px', opacity: 1, transform: 'none' }, { height: h, marginBottom: '8px', opacity: 0, transform: 'translateX(-28px)', offset: 0.6 }, { height: '0px', marginBottom: '0px', opacity: 0, transform: 'translateX(-28px)' }],
@@ -279,13 +323,18 @@ async function popOut(me, c) { // 옅어지며 왼쪽으로 빠지고, 아래 �
   c.n.remove();
   if (pops === me && !me.box.children.length) closePops(); else popRoom();
 }
-function popRoom() { if (over && P.overAt === 'tl') over.box.style.paddingTop = (pops ? pops.box.offsetHeight : 0) + 'px'; } // 말하는 사람 이름은 알림 아래로 비켜 준다
+function popRoom() {
+  const live = !!pops && pops.cards.some((c) => c.go);
+  if (live !== popLive) { popLive = live; if (!live) popAt(-1, -1); desktop.alertLive(live); }
+  if (over && P.overAt === 'tl') over.box.style.paddingTop = (pops ? pops.box.offsetHeight : 0) + 'px'; // 말하는 사람 이름은 알림 아래로 비켜 준다
+}
 function closePops() { if (pops) { const w = pops.win; pops = null; try { w.close(); } catch {} popRoom(); } }
 
 /* ---------- 업데이트 소식 ----------
    새 기능을 올릴 때 맨 위에 [버전, [항목...]] 을 하나 더한다. 버전은 1.1.(Actions 번호) 이다. 사진은 public 폴더의 news-*.png
    업데이트하고 처음 들어오면 마지막으로 본 버전(P.news)보다 새로운 것만 펼쳐 보이고, 나머지는 "이전 업데이트 보기" 안에 접어 둔다 */
 const NEWS = [
+  ['1.1.20', [['split', '통화는 왼쪽, 채팅은 오른쪽', '음성방과 채팅방이 색으로 나뉘어요. 화면 공유, 설정, 통화 나가기 버튼도 왼쪽 아래로 모았어요.', 'news-area.png'],['bell', '업데이트도 왼쪽 위 알림으로', '게임 중에도 새 버전이 나온 것, 받는 중, 업데이트 완료가 차례로 떠요. 업데이트 완료를 누르면 바로 새 버전으로 다시 시작해요.', 'news-alerts.png'], ['chat', '채팅 알림을 누르면 황스코드로', '게임 중에 뜬 친구 채팅 알림을 누르면 황스코드 창이 바로 떠요.']]],
   ['1.1.19', [['down', '새 버전 받는 중을 눈으로', '새 버전 공지가 뜨면 왼쪽 아래에 몇 퍼센트까지 받았는지 나와요. 다 받으면 다시 시작과 나중에 버튼으로 바뀌어요.', 'news-down.png']]],
   ['1.1.18', [['list', '새로워진 것만 먼저', '업데이트하면 지난번에 쓰던 버전보다 새로워진 것만 나와요. 예전 소식은 맨 아래 이전 업데이트 보기에서 버전을 누르면 펼쳐져요.', 'news-past.png']]],
   ['1.1.17', [['bell', '공지에서 바로 확인', '새 버전 공지의 여기를 누르면 설정이 열리고 업데이트 확인까지 바로 돼요. 받는 동안에는 점 세 개가 움직여요.', 'news-notice.png']]],
@@ -312,6 +361,7 @@ const NEWS = [
   ['1.1.7', [['chat', '사람마다 다른 색의 채팅', '채팅이 말풍선으로 바뀌고, 사람마다 색이 달라서 누가 한 말인지 바로 보여요.']]],
 ];
 const NEWS_ICON = {
+  split: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10 5v14"/>',
   down: '<path d="M12 4v11M7 10.500l5 5 5-5M5 20h14"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
   voice: '<path d="M9 4h6v9a3 3 0 0 1-6 0z"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500V21"/>',
@@ -1354,9 +1404,11 @@ if (desktop) {
   // 왼쪽 아래 업데이트 칸: 받는 동안에는 진행률, 다 받으면 다시 시작 / 나중에
   let tries = 0;
   const upBox = (loading, ...text) => { $('upText').replaceChildren(...text); $('upBar').hidden = !loading; $('upBtns').hidden = loading !== false; $('update').hidden = false; };
-  desktop.onUpdateProgress((v, n) => { upBox(true, '새 버전 받는 중', el('b', { textContent: n + '%' })); $('upBar').value = n; $('update').title = 'v' + v; });
-  desktop.onUpdate((v) => { upBox(false, `새 버전(${v})이 준비됐습니다`); upMsg('ready', v); });
+  desktop.onUpdateProgress((v, n) => { upBox(true, '새 버전 받는 중', el('b', { textContent: n + '%' })); popPct(n); $('upBar').value = n; $('update').title = 'v' + v; });
+  desktop.onUpdate((v) => { upBox(false, `새 버전(${v})이 준비됐습니다`); upMsg('ready', v); popReady(); });
+  desktop.onAlertAt(popAt);
   desktop.onUpdateError(() => {
+    const c = getCard(); if (c) popOut(pops, c);
     if (upState === 'loading') upMsg('fail');
     if ($('upBar').hidden || $('update').hidden) return; // 받던 중이 아니었다
     if (++tries > 5) { $('update').hidden = true; return; }

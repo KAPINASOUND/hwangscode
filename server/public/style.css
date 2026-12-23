@@ -53,15 +53,16 @@ label>input:not([type=checkbox],[type=radio]),label>select{margin-top:5px;color:
 #login.busy #busy{display:block}
 
 /* 본 화면 */
-#app{height:100%;display:grid;padding:14px 16px 14px 0;gap:12px 16px;grid-template:"nav chat" minmax(0,1fr) "nav ctl" auto / 232px minmax(0,1fr)}
-#app.watch{grid-template:"nav stage chat" minmax(0,1fr) "nav ctl chat" auto / 232px minmax(0,1fr) clamp(250px,23vw,340px)}
-nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:12px}
+/* 왼쪽 밝은 칸은 통화(음성방, 통화 버튼), 오른쪽 어두운 칸은 채팅 */
+#app{--left:clamp(232px,20vw,264px);height:100%;display:grid;grid-template:"nav chat" minmax(0,1fr) "ctl chat" auto / var(--left) minmax(0,1fr)}
+#app.watch{grid-template:"nav stage chat" minmax(0,1fr) "ctl stage chat" auto / var(--left) minmax(0,1fr) clamp(260px,25vw,350px)}
+nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding:16px 12px 10px;background:var(--up);border-right:2px solid var(--line)}
 .logo{font-size:24px;line-height:1.2;color:var(--mint);padding:4px 10px 10px}
-#side{flex:1;overflow:auto;min-height:0}
+#side{flex:1;overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .sec{display:flex;justify-content:space-between;align-items:center;color:var(--sub);font-size:14px;padding:8px 0 2px 10px}
 .sec button{min-height:32px;padding:0 10px;background:none}
 .ch{display:flex;align-items:center;border-radius:6px;margin-bottom:2px}
-.ch:hover{background:var(--panel)}
+.ch:hover{background:var(--up2)}
 .ch>.go{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0 10px;background:none;text-align:left}
 .ch .nm{flex:1;overflow:hidden;text-overflow:ellipsis}
 .ch .cnt{font-size:14px}
@@ -86,7 +87,7 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 @keyframes dot1{0%,8%{opacity:0}14%,94%{opacity:1}100%{opacity:0}}
 @keyframes dot2{0%,30%{opacity:0}36%,94%{opacity:1}100%{opacity:0}}
 @keyframes dot3{0%,52%{opacity:0}58%,94%{opacity:1}100%{opacity:0}}
-#update{background:var(--up);border-radius:8px;padding:12px;margin-top:8px}
+#update{background:var(--bg);border-radius:8px;padding:12px;margin-top:8px}
 #update button{flex:1;padding:0 8px}
 #upText b{float:right;color:var(--mint);font-variant-numeric:tabular-nums}
 #upBar{display:block;width:100%;height:8px;margin-top:10px;border:0;border-radius:4px;overflow:hidden;background:var(--line);appearance:none}
@@ -94,9 +95,9 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 #upBar::-webkit-progress-bar{background:var(--line)}
 #upBar::-webkit-progress-value{background:var(--mint);border-radius:4px;transition:width .3s}
 
-#stage{grid-area:stage;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);grid-auto-rows:auto;gap:10px;min-height:0}
-#app.slim{grid-template:"nav chat" minmax(0,1fr) "nav stage" auto "nav ctl" auto / 232px minmax(0,1fr)}
-.slim #stage{grid-template:none;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr))}
+#stage{grid-area:stage;margin:14px;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);grid-auto-rows:auto;gap:10px;min-height:0}
+#app.slim{grid-template:"nav chat" minmax(0,1fr) "ctl chat" auto "ctl stage" auto / var(--left) minmax(0,1fr)}
+.slim #stage{margin-top:0;grid-template:none;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr))}
 .tile{position:relative;display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--panel);border-radius:10px;overflow:hidden}
 .tile video{flex:1;min-height:0;width:100%;background:#000;object-fit:contain}
 .tile:not(.card){order:-1}
@@ -151,6 +152,15 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 .pop.up .av{background:var(--ink);color:var(--mint)}
 .pop.up b{color:var(--ink);font-size:20px}
 .pop.up p:last-child{color:var(--ink);font-weight:700}
+.pop.go{cursor:pointer}
+.pop.go.hot{box-shadow:inset 0 0 0 3px var(--text)}
+.pop.get .av{background:var(--up2);color:var(--mint);font-size:26px;font-variant-numeric:tabular-nums}
+.pop.get .av i{font-style:normal}
+.pop.get .av i::after{content:"%";font-size:14px;margin-left:1px}
+.pop.get b{color:var(--text)}
+.pop.get progress{display:block;width:100%;height:8px;margin:9px 0 3px;border:0;border-radius:4px;overflow:hidden;background:var(--line);appearance:none}
+.pop.get progress::-webkit-progress-bar{background:var(--line)}
+.pop.get progress::-webkit-progress-value{background:var(--mint);border-radius:4px;transition:width .2s}
 @keyframes pop{from{opacity:0;transform:translateX(-28px)}}
 /* 업데이트 소식 */
 #dNews{width:min(1000px,94vw);height:min(720px,90vh);max-height:none;padding:0;overflow:hidden;background:var(--bg)}
@@ -199,6 +209,7 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 .mem .ic{flex:none;display:grid;place-content:center;width:30px;min-height:30px;padding:0;background:none}
 .mem .ic.see{width:18px;color:var(--sub)}
 .mem button.ic:hover{background:var(--line)}
+.mem.talk button.ic:hover{background:var(--up)}
 .mem .ic.cut{color:var(--red)}
 .mem .st{color:var(--sub);font-size:13px;padding-left:34px}
 .mem input[type=range]{display:block;width:calc(100% - 34px);height:18px;margin-left:34px}
@@ -208,15 +219,17 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 .vol .rail input[type=range]{position:absolute;left:0;top:1px;width:100%;height:18px;margin:0}
 .vol .pct{flex:none;width:38px;text-align:right;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}
 .mem.off .nm,.mem.wait .nm{color:var(--sub)}
-.mem.talk{background:var(--up2)}
+.mem.talk{background:var(--line)}
 .mem.talk .nm{color:var(--mint);font-weight:700}
-.mem.talk .av{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--mint)}
-#ctl{grid-area:ctl;display:flex;gap:8px}
-#ctl button{flex:1;min-height:46px;padding:0 6px}
+.mem.talk .av{box-shadow:0 0 0 2px var(--line),0 0 0 4px var(--mint)}
+#ctl{grid-area:ctl;display:flex;flex-wrap:wrap;align-content:flex-end;gap:8px;padding:12px;background:var(--up);border-top:1px solid var(--line);border-right:2px solid var(--line)}
+#ctl button{flex:1 1 40%;min-height:46px;padding:0 6px}
+#ctl .primary,#ctl .leave{flex-basis:100%}
 
-#chat{grid-area:chat;display:flex;flex-direction:column;min-width:0;min-height:0}
-#net{background:var(--text);color:var(--ink);padding:8px 12px;border-radius:6px;margin-bottom:8px;font-size:14px}
-#chHead{padding:6px 0 10px}
+#chat{grid-area:chat;display:flex;flex-direction:column;min-width:0;min-height:0;padding:0 16px 14px}
+.watch #chat{border-left:2px solid var(--line)}
+#net{background:var(--text);color:var(--ink);padding:8px 12px;border-radius:6px;margin-top:12px;font-size:14px}
+#chHead{margin:0 -16px;padding:16px 18px 14px;border-bottom:1px solid var(--line)}
 #msgs{flex:1;overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .notice{margin:16px 8px;padding:14px 16px;border:1px solid var(--mint);border-radius:10px;text-align:center;font-size:14px;line-height:1.6;word-break:keep-all}
 .notice b{display:block;color:var(--mint);font-size:16px}
@@ -252,6 +265,7 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 .empty{color:var(--sub)}
 #composer{display:flex;gap:8px;padding-top:12px;align-items:flex-end}
 #text{resize:none;max-height:160px}
+#text::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #composer button{min-height:44px;flex:none}
 
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:26px;width:min(700px,94vw);max-height:92vh;overflow:auto}
