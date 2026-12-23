@@ -1,0 +1,27 @@
+name: exe 만들기
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm version "1.1.${{ github.run_number }}" --no-git-tag-version
+      - run: npm install
+      # 만든 exe 를 Releases 에 올린다. 친구들 앱은 여기서 새 버전을 받는다
+      - run: npx electron-builder --win --x64 --publish always -c.publish.provider=github -c.publish.owner="${{ github.repository_owner }}" -c.publish.repo="${{ github.event.repository.name }}" -c.publish.releaseType=release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
