@@ -92,6 +92,28 @@ function record(user, type, data) {
   broadcast({ t: 'events', list: [e] });
 }
 
+/* ---------- 새 버전 공지: GitHub 에 새 설치 파일이 올라오면 채팅방에 한 번 알린다 ---------- */
+const FEED = process.env.UPDATE_FEED || 'https://github.com/KAPINASOUND/hwangscode/releases/latest/download/latest.yml';
+const FEED_MS = Number(process.env.UPDATE_EVERY_MS) || 120e3;
+const NOTICE_AFTER = [1, 1, 10]; // 공지 기능이 생기기 전 버전은 알리지 않는다
+async function checkVersion() {
+  try {
+    const r = await fetch(FEED, { signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const y = (await r.text()).slice(0, 5000), v = /^version: *['"]?(\d+)\.(\d+)\.(\d+)['"]?\s*$/m.exec(y), ts = Date.parse(/^releaseDate: *['"]?([^'"\s]+)/m.exec(y)?.[1]);
+    if (!v || !ts) return;
+    const n = v.slice(1).map(Number), d = n.map((x, i) => x - NOTICE_AFTER[i]).find((x) => x);
+    if (!(d > 0)) return;
+    // 번호와 시각이 버전마다 늘 같아서, 서버가 초기화되거나 친구 PC의 사본으로 복구돼도 두 번 뜨지 않는다
+    const id = `notice-${n.join('.')}`;
+    if (events.has(id)) return;
+    const at = new Date(ts).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const e = { id, ts, type: 'msg', uid: 'notice', name: '공지', data: { ch: 't-main', text: `새 버전을 출시했습니다\n${at} · v${n.join('.')}\n업데이트해 주세요. 설정 → 앱에서 업데이트를 확인할 수 있습니다.`, file: null, notice: true } };
+    e.sig = sign(e);
+    if (apply(e)) { append([e]); trim(); broadcast({ t: 'events', list: [e] }); }
+  } catch (e) { console.warn('새 버전 확인 실패:', e.message); }
+}
+
 /* ---------- 접속자 ---------- */
 const users = new Map(); // sid -> user
 const tokens = new Map(); // 파일 요청용 토큰 -> sid
@@ -335,3 +357,4 @@ setInterval(() => {
 }, 20000).unref();
 
 server.listen(PORT, () => console.log(`황스코드 서버 실행 중: http://localhost:${PORT}`));
+checkVersion(); setInterval(checkVersion, FEED_MS).unref();

@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, session, desktopCapturer, shell, Menu, scre
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { execFile } = require('child_process');
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
 app.setAppUserModelId('app.hwangscode.desktop');
@@ -16,7 +17,24 @@ const PUB = path.join(__dirname, 'server', 'public');
 const PAGE_URL = 'hwangs://app/index.html';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff': 'font/woff' };
 protocol.registerSchemesAsPrivileged([{ scheme: 'hwangs', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-let win, tray, quitting = false, sources = new Map(), picked = null;
+let win, tray, quitting = false, sources = new Map(), sounds = new Set(), picked = null;
+/* 켜져 있는 프로그램 목록과, 창 번호가 어느 프로그램 것인지. 한 프로그램의 소리만 공유할 때 쓴다 (Windows 11) */
+const APPS = `$ProgressPreference='SilentlyContinue'
+Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public class HwWin{delegate bool F(IntPtr h,IntPtr l);[DllImport("user32.dll")]static extern bool EnumWindows(F f,IntPtr l);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);public static string All(){var s=new StringBuilder();EnumWindows((h,l)=>{uint p;if(IsWindowVisible(h)){GetWindowThreadProcessId(h,out p);s.Append(h.ToInt64()+":"+p+" ");}return true;},IntPtr.Zero);return s.ToString();}}'
+$a=@(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | ForEach-Object { @{ pid=$_.Id; exe=$_.ProcessName; name=$_.MainWindowTitle } })
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress @{ wins=[HwWin]::All(); apps=$a })))`;
+const build = Number(os.release().split('.')[2]) || 0;
+const NOAPP = /^(explorer|ApplicationFrameHost|TextInputHost|SystemSettings|Hwangscode)$/i;
+const programs = () => new Promise((done) => {
+  if (process.platform !== 'win32' || build < 22000) return done({ wins: new Map(), apps: [] });
+  const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  execFile(exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(APPS, 'utf16le').toString('base64')], { windowsHide: true, timeout: 8000, maxBuffer: 4e6 }, (err, o) => {
+    try {
+      const r = JSON.parse(Buffer.from(String(o).trim(), 'base64').toString('utf8')), apps = r.apps.filter((a) => !NOAPP.test(a.exe)), ok = new Set(apps.map((a) => a.pid));
+      done({ apps, wins: new Map(r.wins.trim().split(' ').map((x) => x.split(':')).filter((x) => ok.has(Number(x[1]))).map((x) => [x[0], Number(x[1])])) });
+    } catch (e) { console.warn('프로그램 목록', err || e); done({ wins: new Map(), apps: [] }); }
+  });
+});
 const fromApp = (e) => !!e.senderFrame && e.senderFrame.url.split(/[?#]/)[0] === PAGE_URL;
 
 function createWindow() {
@@ -152,10 +170,10 @@ app.whenReady().then(() => {
   ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
 
   ipcMain.handle('sources', async (e) => {
-    if (!fromApp(e)) return [];
-    const list = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } });
-    sources = new Map(list.map((s) => [s.id, s]));
-    return list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL(), screen: s.id.startsWith('screen:') }));
+    if (!fromApp(e)) return { list: [], apps: [] };
+    const [list, pr] = await Promise.all([desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } }), programs()]);
+    sources = new Map(list.map((s) => [s.id, s])); sounds = new Set(pr.apps.map((a) => a.pid));
+    return { apps: pr.apps, list: list.map((s) => ({ id: s.id, name: s.name, thumb: s.thumbnail.toDataURL(), screen: s.id.startsWith('screen:'), pid: s.id.startsWith('window:') ? pr.wins.get(s.id.split(':')[1]) || 0 : 0 })) };
   });
   ipcMain.handle('pip-prepare', (e, o) => { if (fromApp(e)) readOpt(o); });
   ipcMain.on('pip-set', (e, o) => {
@@ -189,14 +207,15 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('pick', (e, id, audio) => {
     if (!fromApp(e) || !sources.has(id)) return false;
-    picked = { video: sources.get(id), audio: !!audio };
+    // audio: false 소리 없음, 'all' PC 전체, 숫자면 그 프로그램 소리만
+    picked = { video: sources.get(id), audio: audio === 'all' ? 'loopback' : sounds.has(audio) ? 'applicationLoopback:' + audio : null };
     return true;
   });
   ses.setDisplayMediaRequestHandler((req, cb) => {
     const p = picked; picked = null;
     if (!p) { try { cb({}); } catch {} return; }
     // 화면 쪽에서 restrictOwnAudio 를 요청하므로 Windows 11 에서는 황스코드 자신의 소리가 빠진다
-    cb(p.audio && process.platform === 'win32' ? { video: p.video, audio: 'loopback' } : { video: p.video });
+    cb(p.audio && process.platform === 'win32' ? { video: p.video, audio: p.audio } : { video: p.video });
   });
   let muteKey = '';
   ipcMain.handle('mute-key', (e, key) => {
@@ -245,7 +264,7 @@ function setupUpdate() {
   setTimeout(check, 5000); setInterval(check, 4 * 3600e3);
 }
 app.on('before-quit', () => { quitting = true; });
-ipcMain.on('build', (e) => { e.returnValue = Number(os.release().split('.')[2]) || 0; });
+ipcMain.on('build', (e) => { e.returnValue = build; });
 app.on('second-instance', showWin);
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());

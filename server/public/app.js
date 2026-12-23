@@ -531,32 +531,48 @@ async function openShare() {
   const [h0, f0] = quality();
   for (const x of document.querySelectorAll('[name=sH]')) x.checked = x.value === String(h0);
   for (const x of document.querySelectorAll('[name=sF]')) x.checked = x.value === String(f0);
-  $('sA').checked = P.q.a ?? true;
+  apps = []; drawSounds(); setSound(0);
   shareHint(); $('dShare').showModal();
   if (!desktop) return;
-  const list = await desktop.sources();
+  const got = await desktop.sources(), list = got.list;
+  apps = got.apps; drawSounds();
   $('srcs').replaceChildren(...list.sort((a, b) => b.screen - a.screen).map((s, i) => {
     const name = s.screen ? `화면 ${list.filter((x) => x.screen).length > 1 ? i + 1 : '전체'}` : s.name;
     const b = el('button', { type: 'button', title: name }, el('img', { src: s.thumb, alt: '' }), el('span', { textContent: name }));
-    b.onclick = () => { picked = s.id; for (const x of $('srcs').children) x.classList.toggle('sel', x === b); };
-    if (i === 0) { picked = s.id; b.classList.add('sel'); }
+    b.onclick = () => { picked = s.id; setSound(s.pid); for (const x of $('srcs').children) x.classList.toggle('sel', x === b); };
+    if (i === 0) { picked = s.id; setSound(s.pid); b.classList.add('sel'); }
     return b;
   }));
 }
+/* 보낼 소리: 한 프로그램만, PC 전체, 없음. PC 전체에는 이 PC가 되울리는 내 마이크 소리까지 들어가 목소리가 두 겹이 될 수 있다 */
+let apps = [];
+function drawSounds() {
+  $('sA').replaceChildren(...apps.map((a) => el('option', { value: String(a.pid), textContent: `${a.name.length > 46 ? a.name.slice(0, 45) + '…' : a.name} 소리만` })),
+    el('option', { value: 'all', textContent: 'PC 전체 소리' }), el('option', { value: 'none', textContent: '소리 없음' }));
+}
+function setSound(pid) { // 창을 고르면 그 창의 소리, 전체 화면이면 지난번에 고른 프로그램이 켜져 있을 때 그 소리
+  const last = apps.find((a) => a.exe === P.q.app), hit = apps.find((a) => a.pid === pid) || (pid ? null : last);
+  $('sA').value = P.q.a === false ? 'none' : hit ? String(hit.pid) : 'all'; soundHint();
+}
+function soundHint() {
+  $('aHint').textContent = $('sA').value === 'none' ? '화면만 보냅니다.' : $('sA').value !== 'all' ? '이 프로그램 소리만 보내서 내 목소리가 겹치지 않습니다.'
+    : apps.length ? '내 목소리가 두 번 들린다고 하면 위에서 게임을 골라 주세요.' : 'PC에서 나는 소리를 모두 보냅니다.';
+}
+$('sA').onchange = () => { soundHint(); shareHint(); };
 function shareHint() {
   const mb = Math.round(RATE[chosen().join()] * (P.q.b || 1) / 1e6 * 10) / 10;
   let t = `크게 보는 친구 한 명당 업로드 최대 ${mb}Mbps`;
-  if ($('sA').checked && desktop && desktop.winBuild < 22000) t += '. Windows 10에서는 친구들 목소리가 공유 소리에 섞여 되돌아갈 수 있습니다.';
+  if ($('sA').value !== 'none' && desktop && desktop.winBuild < 22000) t += '. Windows 10에서는 친구들 목소리가 공유 소리에 섞여 되돌아갈 수 있습니다.';
   $('sHint').textContent = t;
 }
 async function startShare() {
   if (desktop && !picked) return toast('공유할 화면을 골라 주세요.');
-  const [h, fps] = chosen(), wantA = $('sA').checked;
-  P.q.q = `${h},${fps}`; P.q.a = wantA; save();
+  const [h, fps] = chosen(), snd = $('sA').value, wantA = snd !== 'none', one = apps.find((a) => String(a.pid) === snd);
+  P.q.q = `${h},${fps}`; P.q.a = wantA; if (wantA) P.q.app = one ? one.exe : ''; save();
   $('dShare').close();
   let stream;
   try {
-    if (desktop && !(await desktop.pick(picked, wantA))) throw new Error('선택한 창이 사라졌습니다');
+    if (desktop && !(await desktop.pick(picked, one ? one.pid : wantA && 'all'))) throw new Error('선택한 창이 사라졌습니다');
     // 윈도우 타이머가 15.6ms 단위라 fps 그대로 요청하면 절반만 찍힌다. 두 배로 요청하고 보낼 때 fps 로 맞춘다
     stream = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: { ideal: fps * 2, max: fps * 2 }, width: { max: Math.round(h * 16 / 9) }, height: { max: h } },
@@ -567,7 +583,7 @@ async function startShare() {
   if (!vc) return stream.getTracks().forEach((t) => t.stop());
   const v = stream.getVideoTracks()[0], a = stream.getAudioTracks()[0];
   v.contentHint = fps >= 60 ? 'motion' : 'detail';
-  if (a) { a.contentHint = 'music'; if (desktop && a.getSettings().restrictOwnAudio === false) toast('이 PC에서는 친구들 목소리도 공유 소리에 섞입니다.', 6000); }
+  if (a) { a.contentHint = 'music'; if (desktop && !one && a.getSettings().restrictOwnAudio === false) toast('이 PC에서는 친구들 목소리도 공유 소리에 섞입니다.', 6000); }
   else if (wantA) toast('소리는 공유되지 않고 화면만 공유됩니다.');
   share = { stream, h, fps, codec: P.q.c || 'H264', mult: Number(P.q.b || 1), label: `${h}p ${fps}프레임` };
   v.onended = stopShare; viewers.clear(); sound('live');
@@ -617,8 +633,11 @@ async function openPip(s) {
   Object.assign(video.style, { width: '100%', height: '100%', objectFit: 'contain', display: 'block' });
   Object.assign(tip.style, { position: 'fixed', left: '50%', bottom: '14px', transform: 'translateX(-50%)', display: 'none', color: '#07110e', background: '#6ff0c8', padding: '6px 12px', borderRadius: '6px', font: '700 13px "Malgun Gothic",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none' });
   video.muted = true; video.autoplay = true; video.srcObject = w.stream;
-  d.body.replaceChildren(video, tip); pipVolume(d, s);
-  pip = { sid: s, win, video, tip, full: false };
+  const fps = d.createElement('div');
+  Object.assign(fps.style, { position: 'fixed', left: '10px', top: '10px', color: '#edf4f1', background: '#07110eb3', padding: '3px 8px', borderRadius: '6px', font: '700 12px "Malgun Gothic",sans-serif', whiteSpace: 'nowrap', pointerEvents: 'none', userSelect: 'none', fontVariantNumeric: 'tabular-nums' });
+  fps.hidden = true;
+  d.body.replaceChildren(video, tip, fps); pipVolume(d, s);
+  pip = { sid: s, win, video, tip, fps, full: false };
   const me = pip;
   if (desktop) pipMouse(d);
   video.onresize = () => { if (desktop && video.videoWidth) desktop.pipAspect(video.videoWidth / video.videoHeight); };
@@ -859,6 +878,10 @@ function renderMsgs(force) {
     const newDay = !prev || dayOf(prev.ts) !== dayOf(e.ts);
     const first = newDay || prev.uid !== e.uid || e.ts - prev.ts > 5 * 60e3;
     if (newDay) out.push(el('div', { className: 'day' }, el('span', { textContent: new Date(e.ts).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }) })));
+    if (e.data.notice) { // 공지: 프로필과 이름 없이 가운데에
+      const [head, ...rest] = e.data.text.split('\n');
+      return out.push(el('div', { className: 'notice' }, el('b', { textContent: head }), ...rest.map((x) => el('p', { textContent: x }))));
+    }
     const last = !next || next.uid !== e.uid || minOf(next.ts) !== minOf(e.ts); // 같은 시각에 이어 보낸 것은 마지막에만 시간을 적는다
     const time = last && el('time', { textContent: new Date(e.ts).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) });
     const body = el('div', { className: 'k' }, e.data.text && el('div', { className: 'b' }, ...linkify(e.data.text)), e.data.file && fileView(e.data.file));
@@ -968,7 +991,7 @@ function renderStage() {
     let t = tiles.get(u.sid);
     if (!t) { t = { n: el('div', { className: 'tile' }) }; tiles.set(u.sid, t); $('stage').append(t.n); }
     if (t.state === state && t.stream === (w && w.stream)) continue;
-    t.state = state; t.stream = w && w.stream; t.st = el('span', { className: 'st' });
+    t.state = state; t.stream = w && w.stream; t.st = el('span', { className: 'st' }); t.fps = el('span', { className: 'fps', hidden: true });
     const btn = (txt, fn, cls = '') => { const b = el('button', { type: 'button', textContent: txt, className: cls }); b.onclick = fn; return b; };
     const mid = (txt, ...k) => el('div', { className: 'mid' }, el('div', { textContent: txt }), ...k);
     let body, ctl = [];
@@ -981,7 +1004,7 @@ function renderStage() {
       body.ondblclick = () => full(t.n);
       ctl = [el('label', {}, '게임 소리', volume(P.svols, u, '게임 소리')), btn('PIP로 보기', () => openPip(u.sid), 'primary'), btn('전체화면', () => full(t.n)), stop()];
     } else { body = mid(state === 'pipoff' ? '숨겨 두어서 영상 수신을 멈췄습니다' : 'PIP로 보고 있습니다', btn('여기서 크게 보기', closePip, 'primary')); ctl = [volume(P.svols, u, '공유 소리'), stop()]; }
-    t.n.replaceChildren(body, el('div', { className: 'bar' }, el('b', { textContent: u.sid === sid ? '내 화면' : `${u.name}의 화면` }), t.st, ...ctl));
+    t.n.replaceChildren(body, ...(state === 'full' ? [t.fps] : []), el('div', { className: 'bar' }, el('b', { textContent: u.sid === sid ? '내 화면' : `${u.name}의 화면` }), t.st, ...ctl));
   }
 }
 const full = (n) => (document.fullscreenElement ? document.exitFullscreen() : n.requestFullscreen());
@@ -1006,13 +1029,17 @@ setInterval(async () => { // 실제로 오가는 화질 표시
       const codec = rep.get(s.codecId)?.mimeType.split('/')[1] || '';
       p.info = { w: s.frameWidth, h: s.frameHeight, fps: Math.round(s.framesPerSecond || 0), mbps: Number(mbps), codec, impl: s.encoderImplementation || s.decoderImplementation, hw: s.powerEfficientEncoder ?? s.powerEfficientDecoder, limit: s.qualityLimitationReason };
       const line = `${s.frameHeight || 0}p ${p.info.fps}프레임, ${mbps}Mbps`;
-      if (p.kind === 'in') { const t = tiles.get(p.peer); if (t && t.st) t.st.textContent = line; }
+      if (p.kind === 'in') {
+        const t = tiles.get(p.peer), set = /(\d+)프레임/.exec(userOf(p.peer)?.share || ''); // 지금 받는 프레임 / 방송하는 사람이 고른 프레임
+        if (t && t.st) t.st.textContent = line;
+        for (const n of [t && t.fps, pip && pip.sid === p.peer && pip.fps]) if (n) { n.textContent = `${p.info.fps}${set ? ' / ' + set[1] : ''} 프레임`; n.hidden = false; }
+      }
       else mine.push(`${userOf(p.peer)?.name || ''} ${p.mode === 'off' ? '쉬는 중' : line + ` · ${codec} ${p.info.hw ? '그래픽카드' : 'CPU'}` + (s.qualityLimitationReason === 'cpu' ? ' · PC 성능 부족' : s.qualityLimitationReason === 'bandwidth' ? ' · 인터넷 속도 부족' : '')}`);
     }
   }
   const t = tiles.get(sid);
   if (t && t.st) t.st.textContent = mine.join(' / ') || '아직 보는 사람이 없습니다';
-}, 1500);
+}, 1000);
 
 setInterval(() => { // 말하는 사람 표시
   if ($('dSet').open) {
