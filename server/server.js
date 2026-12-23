@@ -336,7 +336,11 @@ wss.on('connection', (ws, req) => {
         const c = channels.get(m.ch);
         user.vc = c && c.kind === 'voice' ? c.id : null;
         user.mute = !!m.mute; user.deaf = !!m.deaf;
-        user.share = user.vc && m.share ? str(m.share, 40) : null;
+        const want = user.vc && m.share ? str(m.share, 40) : null;
+        // 화면 공유는 한 음성방에 두 명까지. 둘이 동시에 눌러도 먼저 온 쪽만 받는다
+        const fullUp = want && [...users.values()].filter((u) => u !== user && u.vc === user.vc && u.share).length >= 2;
+        user.share = fullUp ? null : want;
+        if (fullUp) send(user.ws, { t: 'sharefull' });
         return pushUsers();
       }
       case 'sig': {

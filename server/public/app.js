@@ -128,6 +128,7 @@ function onServer(m) {
     case 'need':
       (async () => { for (const id of m.files) { const f = await dbDo('files', 'readonly', (s) => s.get(id)); if (f) putFile(id, f.blob).catch(() => {}); } })(); break;
     case 'sig': onSig(m.from, m.data); break;
+    case 'sharefull': if (share) { stopShare(); toast(SHARE_FULL, 5000); } break;
   }
 }
 function merge(list) {
@@ -213,7 +214,7 @@ function viewer(s, on) {
   if (!on && viewers.delete(s) && share) sound('viewOut');
 }
 function notify(e) {
-  if (e.data.notice) return; // 새 버전 공지는 채팅방에만 남긴다. 게임을 방해할 만큼 급하지 않다
+  if (e.data.notice && desktop && noticeVer(e) === 'v' + desktop.version) return; // 이미 그 버전을 쓰고 있다
   if (document.hasFocus() && !document.fullscreenElement) return; // 채팅창을 보고 있을 때는 알리지 않는다
   sound('chat');
   if (desktop) return pop(e);
@@ -223,6 +224,7 @@ function notify(e) {
   }
 }
 
+const noticeVer = (e) => (/v\d+(\.\d+)*/.exec(e.data.text) || [''])[0];
 /* 게임 위 왼쪽 위에 뜨는 채팅 알림. 클릭은 뒤의 게임으로 통과한다. 같은 사람이 이어서 보내면 한 장에 모은다 */
 let pops = null, popNo = 0;
 function pop(e) {
@@ -238,7 +240,12 @@ function pop(e) {
   const me = pops, f = e.data.file, who = e.uid;
   const line = el('p', { textContent: e.data.text.slice(0, 200) || (/^image\//.test(f?.mime) ? '사진을 보냈습니다' : `파일을 보냈습니다: ${f?.name || ''}`) });
   let c = me.cards.at(-1);
-  if (c && c.who === who) { c.text.append(line); while (c.text.children.length > 4) c.text.children[1].remove(); }
+  if (e.data.notice) { // 새 버전: 친구 말과 헷갈리지 않게 통째로 민트색
+    const ic = el('span', { className: 'av' }); ic.innerHTML = '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>';
+    c = { who, n: el('div', { className: 'pop up' }, ic, el('div', { className: 'grow' }, el('b', { textContent: `새 버전 ${noticeVer(e)}`.trim() }), el('p', { textContent: '설정 → 앱에서 업데이트하세요' }))) };
+    me.cards.push(c); me.box.append(c.n);
+    if (me.cards.length > 3) popOut(me, me.cards[0]);
+  } else if (c && c.who === who) { c.text.append(line); while (c.text.children.length > 4) c.text.children[1].remove(); }
   else {
     const text = el('div', { className: 'grow' }, el('b', { textContent: e.name }), line);
     c = { who, text, n: el('div', { className: 'pop' }, avatar(e.uid, e.name), text) };
@@ -257,20 +264,25 @@ async function popOut(me, c) { // 옅어지며 왼쪽으로 빠지고, 아래 �
   } catch {}
   c.n.remove();
   if (pops === me && !me.box.children.length) closePops(); else popRoom();
-}function popRoom() { if (over && P.overAt === 'tl') over.box.style.paddingTop = (pops ? pops.box.offsetHeight : 0) + 'px'; } // 말하는 사람 이름은 알림 아래로 비켜 준다
+}
+function popRoom() { if (over && P.overAt === 'tl') over.box.style.paddingTop = (pops ? pops.box.offsetHeight : 0) + 'px'; } // 말하는 사람 이름은 알림 아래로 비켜 준다
 function closePops() { if (pops) { const w = pops.win; pops = null; try { w.close(); } catch {} popRoom(); } }
 
 /* ---------- 업데이트 소식 ----------
    새 기능을 넣으면 key 와 items 를 바꾼다. key 가 바뀐 뒤 처음 들어온 사람에게 한 번 뜬다. 사진은 public 폴더의 news-*.png */
-const NEWS = { key: '2026-12-24', items: [
+const NEWS = { key: '2026-12-24-2', items: [
+  ['duo', '두 명 화면을 동시 시청', '한 음성방에서 2명까지 함께 공유할 수 있어요. 한 명씩 골라 보거나, 동시 시청을 누르면 반반으로 나눠 보여 줘요.', 'news-duo.png'],
+  ['vol', '목소리도 게임 소리도 200%까지', '작게 들리면 막대를 올려 주세요. 가운데 눈금이 100%이고, 지나갈 때 한 번 걸려서 맞추기 쉬워요.', 'news-vol.png'],
   ['chat', '게임 중에도 채팅이 보여요', '황스코드를 최소화하거나 전체 화면으로 게임을 하고 있으면, 왼쪽 위에 누가 무슨 말을 했는지 소리와 함께 떠요.', 'news-chat.png'],
   ['fps', '프레임을 숫자 하나로', '방송을 볼 때 왼쪽 위에 지금 받고 있는 프레임이 나와요. PIP와 전체 화면에서도 보여요.', 'news-fps.png'],
   ['sound', '마이크는 빼고 출력 소리만', '화면을 공유하면 게임, 영상, 음악 소리만 나가요. 따로 설정하지 않아도 내 목소리가 섞이지 않아요.', 'news-sound.png'],
   ['pip', '마음대로 움직이는 PIP', '끌면 옮겨지고, 테두리를 잡으면 크기가 바뀌고, 더블클릭하면 전체 화면이 돼요. 마우스를 올리면 볼륨 바도 나와요.', 'news-pip.png'],
-  ['vol', '작은 목소리는 300%까지', '유독 작게 들리는 친구는 이름 아래 막대를 올려 주세요.', 'news-vol.png'],
-  ['bell', '새 버전은 채팅방에 공지로', '새 버전이 나오면 채팅방에 알려 드려요. 설정 → 앱에서 업데이트할 수 있어요.', 'news-notice.png'],
+  ['bell', '새 버전은 공지로', '새 버전이 나오면 왼쪽 위 알림과 채팅방 공지로 알려 드려요. 공지에서 설정 → 앱을 누르면 바로 열려요.', 'news-notice.png'],
+  ['door', '친구가 있는 음성방이 반짝', '친구가 음성방에 있으면 민트빛이 천천히 들어왔다 나가요. 그 방을 누르면 바로 들어가요.', 'news-join.png'],
 ] };
 const NEWS_ICON = {
+  duo: '<path d="M3 5h18v14H3zM12 5v14"/>',
+  door: '<path d="M14 4h5v16h-5"/><path d="M4 12h10M10 8l4 4-4 4"/>',
   chat: '<path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M8 9.5h8M8 12.5h5"/>',
   fps: '<path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/>',
   sound: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.500z"/><path d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>',
@@ -434,12 +446,12 @@ const queue = (p, fn) => { p.q = p.q.then(() => p.pc.signalingState !== 'closed'
 function applyAudio(p) {
   if (!p.audio) return;
   const u = userOf(p.peer);
-  const v = ((p.kind === 'in' ? P.svols : P.vols)[u ? u.uid : ''] ?? 100) / 100;
+  const v = volOf(p.kind === 'in' ? P.svols : P.vols, u ? u.uid : '') / 100;
   if (v > 1) try { // 100% 위로는 증폭기를 거친다. 갑자기 큰 소리는 눌러서 찢어지지 않게 한다
     if (!p.boost) {
       const c = outCtx(), src = c.createMediaStreamSource(p.audio.srcObject), gain = c.createGain(), lim = c.createDynamicsCompressor(), trim = c.createGain();
-      lim.threshold.value = -6; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
-      trim.gain.value = 1 / 1.4; // 압축기가 저절로 1.4배 키우는 만큼 되돌려, 300%가 정말 3배가 되게 한다
+      lim.threshold.value = -1.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.12;
+      trim.gain.value = 1 / 1.104; // 압축기가 저절로 키우는 만큼 되돌려, 200%가 정말 2배가 되게 한다
       src.connect(gain).connect(lim).connect(trim).connect(c.destination); p.boost = { src, gain, lim, trim };
     }
     p.boost.gain.gain.value = deaf ? 0 : v;
@@ -450,6 +462,18 @@ function applyAudio(p) {
   if (p.audio.setSinkId) p.audio.setSinkId(P.out).catch(() => {});
 }
 function unboost(p) { if (p.boost) { p.boost.src.disconnect(); p.boost.gain.disconnect(); p.boost.lim.disconnect(); p.boost.trim.disconnect(); p.boost = null; } }
+/* 볼륨 막대: 0~200%. 가운데 눈금이 100% 이고, 끌고 지나갈 때 거기서 한 번 걸린다. 키보드로는 1씩 움직인다 */
+const VOL_MAX = 200;
+const volOf = (store, id) => Math.min(VOL_MAX, store[id] ?? 100);
+let dragged = null; // 지금 끌고 있는 막대
+function notch(r) {
+  r.addEventListener('pointerdown', () => {
+    dragged = r; const w = r.ownerDocument.defaultView, ends = ['pointerup', 'pointercancel']; // 막대 밖에서 놓아도 알아챈다
+    const end = () => { for (const t of ends) w.removeEventListener(t, end, true); if (dragged === r) dragged = null; setTimeout(() => { if (sideLate) renderSide(); }); };
+    for (const t of ends) w.addEventListener(t, end, true);
+  });
+  r.addEventListener('input', () => { if (dragged === r && Math.abs(r.value - 100) <= 10) r.value = 100; });
+}
 const applyAllAudio = () => { for (const p of pcs.values()) applyAudio(p); };
 function closePc(p, tell, left) {
   if (!pcs.delete(p.pid)) return;
@@ -594,8 +618,11 @@ function sendScreen(peer, mode, fps) {
 const quality = () => (P.q.q || '1080,60').split(',').map(Number);
 const chosen = () => [document.querySelector('[name=sH]:checked').value, document.querySelector('[name=sF]:checked').value].map(Number);
 let picked = null;
+const SHARE_FULL = '화면 공유는 동시에 2명까지 할 수 있습니다. 한 명이 끝내면 다시 눌러 주세요.';
+const shareFull = () => users.filter((u) => u.vc === vc && u.sid !== sid && u.share).length >= 2;
 async function openShare() {
   if (share) return stopShare();
+  if (shareFull()) return toast(SHARE_FULL, 5000);
   picked = null; $('srcs').replaceChildren(); $('srcs').hidden = !desktop;
   const [h0, f0] = quality();
   for (const x of document.querySelectorAll('[name=sH]')) x.checked = x.value === String(h0);
@@ -680,6 +707,7 @@ async function startShare() {
     });
   } catch (e) { return e.name === 'NotAllowedError' && !desktop ? null : toast('화면공유를 시작하지 못했습니다: ' + e.message, 6000); }
   if (!vc) return stream.getTracks().forEach((t) => t.stop());
+  if (shareFull()) { stream.getTracks().forEach((t) => t.stop()); return toast(SHARE_FULL, 5000); }
   if (snd === 'out') {
     const t = await startMix();
     if (!vc) { stopMix(); return stream.getTracks().forEach((x) => x.stop()); }
@@ -709,6 +737,10 @@ function unwatch(s) {
   const p = find('in', s);
   if (p) { sig(s, { watch: false }); closePc(p); }
   watching.delete(s); renderStage();
+}
+function show(...ids) { // 이 사람들 화면만 크게 본다. PIP로 보던 다른 화면은 그대로 둔다
+  for (const s of ids) if (pip && pip.sid === s) closePip(); else watch(s);
+  for (const [s, w] of [...watching]) if (!ids.includes(s) && w.mode === 'full') unwatch(s);
 }
 function setMode(s, mode) {
   const w = watching.get(s);
@@ -773,18 +805,20 @@ function pipMouse(d) { // 가운데를 끌면 옮기고, 테두리를 끌면 크
   d.onkeydown = (e) => { if (e.key === 'Escape' && pip && pip.full) desktop.pipFull(false); };
 }
 function pipVolume(d, s) { // 마우스를 올리면 오른쪽에 뜨는 세로 볼륨 바. 큰 화면의 '게임 소리' 와 같은 값이다
-  const u = userOf(s), id = u ? u.uid : '', box = d.createElement('div'), r = d.createElement('input'), n = d.createElement('span');
+  const u = userOf(s), id = u ? u.uid : '', box = d.createElement('div'), r = d.createElement('input'), n = d.createElement('span'), rail = d.createElement('div'), tick = d.createElement('div');
   box.className = 'vol';
   Object.assign(box.style, { position: 'fixed', right: '14px', top: '50%', transform: 'translateY(-50%)', height: 'min(190px, 76vh)', width: '40px', boxSizing: 'border-box', padding: '10px 0 7px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', borderRadius: '10px', background: '#07110ed9', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s', cursor: 'default' });
-  Object.assign(r, { type: 'range', min: 0, max: 100, ariaLabel: '볼륨' });
-  Object.assign(r.style, { writingMode: 'vertical-lr', direction: 'rtl', flex: 1, minHeight: 0, width: '18px', margin: 0, accentColor: '#6ff0c8', cursor: 'pointer' });
+  Object.assign(r, { type: 'range', min: 0, max: VOL_MAX, ariaLabel: '볼륨' }); notch(r);
+  Object.assign(rail.style, { position: 'relative', flex: 1, minHeight: 0, width: '26px' });
+  Object.assign(tick.style, { position: 'absolute', left: 0, right: 0, top: 'calc(50% - 1px)', height: '2px', borderRadius: '1px', background: '#edf4f1' });
+  Object.assign(r.style, { position: 'absolute', left: '4px', top: 0, writingMode: 'vertical-lr', direction: 'rtl', width: '18px', height: '100%', margin: 0, accentColor: '#6ff0c8', cursor: 'pointer' });
   Object.assign(n.style, { color: '#edf4f1', font: '700 12px "Malgun Gothic",sans-serif', userSelect: 'none' });
-  box.append(r, n); d.body.append(box);
+  rail.append(tick, r); box.append(rail, n); d.body.append(box);
   const draw = () => { n.textContent = r.value; };
   let timer, held = false;
   const show = (on) => { box.style.opacity = on ? 1 : 0; box.style.pointerEvents = on ? 'auto' : 'none'; };
   const wake = () => {
-    if (box.style.opacity !== '1') { r.value = P.svols[id] ?? 100; draw(); show(true); }
+    if (box.style.opacity !== '1') { r.value = volOf(P.svols, id); draw(); show(true); }
     clearTimeout(timer); timer = setTimeout(() => { if (!held) show(false); }, 2000); // 가만히 두면 사라진다
   };
   d.addEventListener('pointermove', wake);
@@ -793,7 +827,7 @@ function pipVolume(d, s) { // 마우스를 올리면 오른쪽에 뜨는 세로 
   r.onpointerup = r.onpointercancel = r.onlostpointercapture = () => { held = false; wake(); };
   r.oninput = () => {
     P.svols[id] = Number(r.value); draw(); save(); applyAllAudio();
-    const o = tiles.get(s)?.n.querySelector('input[type=range]'); if (o) o.value = r.value;
+    const o = tiles.get(s)?.n.querySelector('.vol'); if (o) { o.querySelector('input').value = r.value; o.querySelector('.pct').textContent = r.value + '%'; }
   };
 }
 let tipTimer;
@@ -896,7 +930,8 @@ const toEnd = () => { $('msgs').scrollTop = $('msgs').scrollHeight; };
 const inCh = (id) => [...evs.values()].filter((e) => e.type === 'msg' && e.data.ch === id).sort((a, b) => a.ts - b.ts);
 
 /* 프로필: 이름 첫 글자 + 사람마다 다른 색. 한 번 정한 색은 이 PC에 기억한다 */
-const COLORS = ['#FFB454', '#7FB2FF', '#C79BFF', '#FF8FB8', '#F2E05C', '#5CD0E6', '#A6D854', '#FF9A7A', '#D2B48C', '#9AA8FF'];
+// 프로필 색: 민트와 어울리는 연두, 청록, 하늘, 라벤더. 나란히 배정되는 색끼리는 멀게 놓았다
+const COLORS = ['#6FF0C8', '#5E9AE7', '#C9F476', '#2BB1AA', '#D7BDF8', '#55C975', '#98EFF7', '#9B90EA', '#D0FAE6', '#81D3FD'];
 function colorOf(id) {
   if (P.cols[id] == null) {
     let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -984,7 +1019,11 @@ function renderMsgs(force) {
     if (newDay) out.push(el('div', { className: 'day' }, el('span', { textContent: new Date(e.ts).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }) })));
     if (e.data.notice) { // 공지: 프로필과 이름 없이 가운데에
       const [head, ...rest] = e.data.text.split('\n');
-      return out.push(el('div', { className: 'notice' }, el('b', { textContent: head }), ...rest.map((x) => el('p', { textContent: x }))));
+      return out.push(el('div', { className: 'notice' }, el('b', { textContent: head }), ...rest.map((x) => {
+        const at = x.indexOf(SET_APP); if (at < 0) return el('p', { textContent: x });
+        const go = el('button', { type: 'button', className: 'link', textContent: SET_APP }); go.onclick = () => { setAt = 'app'; openSettings(); };
+        return el('p', {}, x.slice(0, at), go, x.slice(at + SET_APP.length));
+      })));
     }
     const last = !next || next.uid !== e.uid || minOf(next.ts) !== minOf(e.ts); // 같은 시각에 이어 보낸 것은 마지막에만 시간을 적는다
     const time = last && el('time', { textContent: new Date(e.ts).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) });
@@ -1001,6 +1040,8 @@ function renderMsgs(force) {
   if (all.length && document.hasFocus()) { P.read[curCh] = all.at(-1).ts; save(); }
 }
 
+const SET_APP = '설정 → 앱'; // 공지의 이 글자를 누르면 그 화면이 열린다
+
 /* ---------- 왼쪽 목록 ---------- */
 let sideLate = false;
 function renderSide() {
@@ -1010,17 +1051,19 @@ function renderSide() {
   for (const c of chans.values()) { // 채팅은 하나만 쓰므로 목록에는 음성방만 보인다
     if (c.kind !== 'voice') continue;
     const on = c.id === vc, n = users.filter((u) => u.vc === c.id);
-    const go = el('button', { type: 'button', className: 'go' }, el('span', { className: 'nm', textContent: c.name }), n.length > 0 && el('span', { className: 'cnt', textContent: `${n.length}명` }));
+    const call = !vc && n.length > 0; // 나는 밖에 있고 친구가 안에 있는 방
+    const go = el('button', { type: 'button', className: 'go' }, el('span', { className: 'nm', textContent: c.name }), n.length > 0 && el('span', { className: 'cnt', textContent: `${n.length}명` }), call && el('span', { className: 'in', textContent: '들어가기' }));
     if (n.length) go.title = n.map((u) => u.name).join(', ');
     go.onclick = () => joinVoice(c.id);
     const ed = el('button', { type: 'button', className: 'ed', textContent: '수정', ariaLabel: `${c.name} 수정` });
     ed.onclick = () => chanDialog(c);
-    list.push(el('div', { className: 'ch voice' + (on ? ' on' : '') }, go, ed), ...n.map((u) => member(u, on)));
+    const row = el('div', { className: 'ch voice' + (on ? ' on' : call ? ' call' : '') }, go, ed);
+    if (call) row.style.animationDelay = -(performance.now() % 3200) + 'ms'; // 목록을 다시 그려도 빛이 끊기지 않게 이어 간다
+    list.push(row, ...n.map((u) => member(u, on)));
   }
   const idle = users.filter((u) => !u.vc); // 접속만 하고 음성방에는 없는 친구
   if (idle.length) list.push(el('div', { className: 'sec' }, `접속 중 ${idle.length}명`), ...idle.map((u) => member(u, false)));
-  const a = document.activeElement; // 음량을 끄는 중에는 다시 그리지 않고, 놓은 뒤에 그린다
-  sideLate = !!a && a.type === 'range' && $('side').contains(a) && a.matches(':active');
+  sideLate = !!dragged && $('side').contains(dragged); // 음량을 끄는 중에는 다시 그리지 않고, 놓은 뒤에 그린다
   if (!sideLate) $('side').replaceChildren(...list);
   $('bJoin').hidden = !!vc;
   for (const id of ['bShare', 'bLeave']) $(id).hidden = !vc;
@@ -1051,23 +1094,21 @@ function member(u, on) { // 음성방 이름 밑에 뜨는 한 사람. on: 내�
       !me && u.vc && iconBtn('mic', u.mute || u.deaf, u.mute || u.deaf ? '마이크 꺼짐' : '마이크 켜짐'),
       !me && u.vc && iconBtn('head', u.deaf, u.deaf ? '소리 꺼짐' : '소리 켜짐')),
     st && el('div', { className: 'st', textContent: st }),
-    on && !me && volume(P.vols, u, '음량', 300));
+    on && !me && volume(P.vols, u, '음량'));
   n.dataset.sid = u.sid; return n;
 }
 async function invite() {
   try { await navigator.clipboard.writeText(base); toast('링크 주소를 복사했습니다. 비밀번호 4자리는 따로 알려 주세요.', 5000); } catch { toast('복사하지 못했습니다'); }
 }
-function volume(store, u, label, max = 100) {
-  const r = el('input', { type: 'range', min: 0, max, ariaLabel: `${u.name} ${label}` });
-  r.value = store[u.uid] ?? 100;
-  const pct = max > 100 && el('span', { className: 'pct', textContent: r.value + '%' });
+function volume(store, u, label) {
+  const r = el('input', { type: 'range', min: 0, max: VOL_MAX, ariaLabel: `${u.name} ${label}` }); notch(r);
+  r.value = volOf(store, u.uid);
+  const pct = el('span', { className: 'pct', textContent: r.value + '%' });
   r.oninput = () => {
-    if (max > 100 && Math.abs(r.value - 100) <= 6) r.value = 100; // 100% 근처에서는 딱 맞게 멈춘다
-    store[u.uid] = Number(r.value); if (pct) pct.textContent = r.value + '%';
+    store[u.uid] = Number(r.value); pct.textContent = r.value + '%';
     save(); applyAllAudio();
   };
-  r.onchange = () => setTimeout(() => { if (sideLate) renderSide(); });
-  return pct ? el('div', { className: 'vol' }, r, pct) : r;
+  return el('div', { className: 'vol' }, el('div', { className: 'rail' }, r), pct);
 }
 let chanEdit = null;
 function chanDialog(c, kind) {
@@ -1080,6 +1121,22 @@ function chanDialog(c, kind) {
 
 /* ---------- 공유 화면 영역 ---------- */
 const tiles = new Map();
+let swKey = '';
+function renderSwitch(two, bigs) { // 두 명이 공유할 때: 한 명씩 보기, 동시 시청
+  const key = two.length < 2 ? '' : JSON.stringify([two.map((u) => [u.sid, u.name]), bigs]);
+  if (key === swKey) return;
+  swKey = key; $('stage').querySelector('.sw')?.remove();
+  if (!key) return;
+  const btn = (txt, fn, cls = '', on) => { const b = el('button', { type: 'button', textContent: txt, className: cls }); if (on !== undefined) b.ariaPressed = String(on); b.onclick = fn; return b; };
+  const ids = two.map((u) => u.sid), both = () => show(...ids);
+  $('stage').prepend(bigs.length
+    ? el('div', { className: 'sw' },
+      el('div', { className: 'seg', role: 'group', ariaLabel: '볼 화면' }, ...two.map((u) => btn(u.name, () => show(u.sid), '', bigs.length === 1 && bigs[0] === u.sid)), btn('동시 시청', both, '', bigs.length > 1)),
+      bigs.length > 1 && btn('전체화면', () => full($('stage'))), btn('그만 보기', () => { for (const s of bigs) unwatch(s); }))
+    : el('div', { className: 'sw duo' }, el('p', { textContent: `${two.map((u) => u.name).join(', ')} 화면을 반반으로 나눠 함께 볼 수 있습니다` }), btn('동시 시청', both, 'primary')));
+}
+let awake = 0;
+$('stage').onpointermove = () => { $('stage').classList.add('awake'); clearTimeout(awake); awake = setTimeout(() => $('stage').classList.remove('awake'), 2000); }; // 동시 시청 전체화면에서 볼륨 줄은 마우스를 움직일 때만
 function renderStage() {
   const shares = vc ? users.filter((u) => u.vc === vc && (u.sid === sid ? share : u.share || watching.has(u.sid))) : [];
   const stick = nearEnd();
@@ -1087,6 +1144,11 @@ function renderStage() {
   const big = shares.some((u) => watching.get(u.sid)?.mode === 'full');
   $('app').classList.toggle('watch', big); $('app').classList.toggle('slim', shares.length > 0 && !big);
   if (stick) toEnd();
+  const bigs = shares.filter((u) => watching.get(u.sid)?.mode === 'full').map((u) => u.sid), nBig = bigs.length, two = shares.filter((u) => u.sid !== sid && u.share).slice(0, 2);
+  renderSwitch(two, bigs);
+  $('stage').classList.toggle('two', two.length > 1); $('stage').classList.toggle('split', nBig > 1);
+  if (!shares.length && document.fullscreenElement === $('stage')) document.exitFullscreen();
+  $('stage').style.gridTemplateColumns = nBig ? `repeat(${nBig},minmax(0,1fr))` : ''; // 큰 화면은 나란히, 안내 칸은 그 아래 한 줄로
   const keep = new Set(shares.map((u) => u.sid));
   for (const [s, t] of tiles) if (!keep.has(s)) { t.n.remove(); tiles.delete(s); }
   for (const u of shares) {
@@ -1094,21 +1156,26 @@ function renderStage() {
     const state = u.sid === sid ? 'mine' : !w ? 'idle' : !w.stream ? 'load' : w.mode === 'full' ? 'full' : 'pip' + w.mode;
     let t = tiles.get(u.sid);
     if (!t) { t = { n: el('div', { className: 'tile' }) }; tiles.set(u.sid, t); $('stage').append(t.n); }
-    if (t.state === state && t.stream === (w && w.stream)) continue;
-    t.state = state; t.stream = w && w.stream; t.st = el('span', { className: 'st' }); t.fps = el('span', { className: 'fps', hidden: true });
+    t.n.hidden = state === 'idle' && two.length > 1 && nBig > 0; // 위의 버튼으로 고르므로 안내 칸은 뺀다
+    const face = state === 'full' ? '' : `${u.name}|${u.share}|${u.sid === sid ? P.pic.length : picUrl(u.uid)}`; // 사진이 늦게 오거나 화질이 바뀌면 안내 칸을 다시 그린다
+    if (t.state === state && t.face === face && t.stream === (w && w.stream)) continue;
+    t.state = state; t.face = face; t.stream = w && w.stream; t.st = el('span', { className: 'st' }); t.fps = el('span', { className: 'fps', hidden: true });
     const btn = (txt, fn, cls = '') => { const b = el('button', { type: 'button', textContent: txt, className: cls }); b.onclick = fn; return b; };
-    const mid = (txt, ...k) => el('div', { className: 'mid' }, el('div', { textContent: txt }), ...k);
-    let body, ctl = [];
+    let body, title = `${u.name}의 화면`, sub = '', ctl = [];
     const stop = () => btn('그만 보기', () => unwatch(u.sid));
-    if (state === 'mine') { body = mid('내 화면을 공유하고 있습니다'); ctl = [btn('공유 중지', stopShare, 'danger')]; }
-    else if (state === 'idle') body = mid(`${u.name}님이 화면을 공유하고 있습니다 (${u.share})`, btn('화면 보기', () => watch(u.sid), 'primary'));
-    else if (state === 'load') { body = mid('화면을 불러오는 중입니다'); ctl = [stop()]; }
+    if (state === 'mine') { title = '내 화면 공유 중'; ctl = [btn('공유 중지', stopShare, 'leave')]; }
+    else if (state === 'idle') { sub = `화면 공유 중 · ${u.share}`; ctl = [btn('화면 보기', () => show(u.sid), 'primary')]; }
+    else if (state === 'load') { body = el('div', { className: 'wait', textContent: '화면을 불러오는 중' }); ctl = [stop()]; }
     else if (state === 'full') {
       body = el('video', { autoplay: true, muted: true, playsInline: true }); body.srcObject = w.stream; body.play().catch(() => {});
       body.ondblclick = () => full(t.n);
-      ctl = [el('label', {}, '게임 소리', volume(P.svols, u, '게임 소리')), btn('PIP로 보기', () => openPip(u.sid), 'primary'), btn('전체화면', () => full(t.n)), stop()];
-    } else { body = mid(state === 'pipoff' ? '숨겨 두어서 영상 수신을 멈췄습니다' : 'PIP로 보고 있습니다', btn('여기서 크게 보기', closePip, 'primary')); ctl = [volume(P.svols, u, '공유 소리'), stop()]; }
-    t.n.replaceChildren(body, ...(state === 'full' ? [t.fps] : []), el('div', { className: 'bar' }, el('b', { textContent: u.sid === sid ? '내 화면' : `${u.name}의 화면` }), t.st, ...ctl));
+      ctl = [el('label', {}, el('span', { className: 'solo', textContent: '게임 소리' }), volume(P.svols, u, '게임 소리')), btn('PIP로 보기', () => openPip(u.sid), 'primary solo'), btn('전체화면', () => full(t.n), 'one'), stop()];
+      ctl.at(-1).classList.add('solo', 'stop'); // 두 명이 공유할 때는 위의 그만 보기를 쓴다
+    } else { sub = state === 'pipoff' ? 'PIP 숨김, 잠시 멈춤' : 'PIP'; ctl = [volume(P.svols, u, '공유 소리'), stop(), btn('크게 보기', closePip, 'primary')]; }
+    const large = state === 'full' || state === 'load';
+    t.n.className = large ? 'tile' : 'tile card';
+    if (large) t.n.replaceChildren(body, t.fps, el('div', { className: 'bar' }, el('b', { textContent: title }), t.st, ...ctl));
+    else t.n.replaceChildren(avatar(u.uid, u.name), el('div', { className: 'who2' }, el('b', { textContent: title }), el('p', {}, sub && el('span', { textContent: sub }), t.st)), el('div', { className: 'act' }, ...ctl));
   }
 }
 const full = (n) => (document.fullscreenElement ? document.exitFullscreen() : n.requestFullscreen());
