@@ -88,6 +88,11 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding-left:1
 @keyframes dot3{0%,52%{opacity:0}58%,94%{opacity:1}100%{opacity:0}}
 #update{background:var(--up);border-radius:8px;padding:12px;margin-top:8px}
 #update button{flex:1;padding:0 8px}
+#upText b{float:right;color:var(--mint);font-variant-numeric:tabular-nums}
+#upBar{display:block;width:100%;height:8px;margin-top:10px;border:0;border-radius:4px;overflow:hidden;background:var(--line);appearance:none}
+#upBar[hidden]{display:none}
+#upBar::-webkit-progress-bar{background:var(--line)}
+#upBar::-webkit-progress-value{background:var(--mint);border-radius:4px;transition:width .3s}
 
 #stage{grid-area:stage;display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);grid-auto-rows:auto;gap:10px;min-height:0}
 #app.slim{grid-template:"nav chat" minmax(0,1fr) "nav stage" auto "nav ctl" auto / 232px minmax(0,1fr)}

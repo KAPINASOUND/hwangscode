@@ -286,6 +286,7 @@ function closePops() { if (pops) { const w = pops.win; pops = null; try { w.clos
    새 기능을 올릴 때 맨 위에 [버전, [항목...]] 을 하나 더한다. 버전은 1.1.(Actions 번호) 이다. 사진은 public 폴더의 news-*.png
    업데이트하고 처음 들어오면 마지막으로 본 버전(P.news)보다 새로운 것만 펼쳐 보이고, 나머지는 "이전 업데이트 보기" 안에 접어 둔다 */
 const NEWS = [
+  ['1.1.19', [['down', '새 버전 받는 중을 눈으로', '새 버전 공지가 뜨면 왼쪽 아래에 몇 퍼센트까지 받았는지 나와요. 다 받으면 다시 시작과 나중에 버튼으로 바뀌어요.', 'news-down.png']]],
   ['1.1.18', [['list', '새로워진 것만 먼저', '업데이트하면 지난번에 쓰던 버전보다 새로워진 것만 나와요. 예전 소식은 맨 아래 이전 업데이트 보기에서 버전을 누르면 펼쳐져요.', 'news-past.png']]],
   ['1.1.17', [['bell', '공지에서 바로 확인', '새 버전 공지의 여기를 누르면 설정이 열리고 업데이트 확인까지 바로 돼요. 받는 동안에는 점 세 개가 움직여요.', 'news-notice.png']]],
   ['1.1.16', [['bell', '새 버전은 알아서 바로', '새 버전 공지가 뜨면 황스코드가 바로 받아 둬요. 쓰던 앱은 꺼지지 않고, 다음에 껐다 켜면 새 버전이 돼요.']]],
@@ -311,6 +312,7 @@ const NEWS = [
   ['1.1.7', [['chat', '사람마다 다른 색의 채팅', '채팅이 말풍선으로 바뀌고, 사람마다 색이 달라서 누가 한 말인지 바로 보여요.']]],
 ];
 const NEWS_ICON = {
+  down: '<path d="M12 4v11M7 10.500l5 5 5-5M5 20h14"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
   voice: '<path d="M9 4h6v9a3 3 0 0 1-6 0z"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500V21"/>',
   duo: '<path d="M3 5h18v14H3zM12 5v14"/>',
@@ -1349,8 +1351,17 @@ $('oUp').onclick = async () => {
 };
 if (desktop) {
   desktop.onMute(() => { if (vc) toggleMute(); });
-  desktop.onUpdate((v) => { $('upText').textContent = `새 버전(${v})이 준비됐습니다`; $('update').hidden = false; upMsg('ready', v); });
-  desktop.onUpdateError(() => { if (upState === 'loading') upMsg('fail'); });
+  // 왼쪽 아래 업데이트 칸: 받는 동안에는 진행률, 다 받으면 다시 시작 / 나중에
+  let tries = 0;
+  const upBox = (loading, ...text) => { $('upText').replaceChildren(...text); $('upBar').hidden = !loading; $('upBtns').hidden = loading !== false; $('update').hidden = false; };
+  desktop.onUpdateProgress((v, n) => { upBox(true, '새 버전 받는 중', el('b', { textContent: n + '%' })); $('upBar').value = n; $('update').title = 'v' + v; });
+  desktop.onUpdate((v) => { upBox(false, `새 버전(${v})이 준비됐습니다`); upMsg('ready', v); });
+  desktop.onUpdateError(() => {
+    if (upState === 'loading') upMsg('fail');
+    if ($('upBar').hidden || $('update').hidden) return; // 받던 중이 아니었다
+    if (++tries > 5) { $('update').hidden = true; return; }
+    upBox(null, '받다가 끊겼습니다. 1분 뒤 다시 받습니다'); $('upBar').hidden = true; setTimeout(() => desktop.checkUpdate().catch(() => {}), 60e3);
+  });
   upMsg('');
 }
 $('upGo').onclick = $('oUpGo').onclick = () => { if (!vc || confirm('통화가 끊깁니다. 지금 다시 시작할까요?')) desktop.install(); };

@@ -25,7 +25,7 @@
 
 <div id="app" hidden>
   <nav aria-label="방 목록"><div class="logo">황스코드</div><div id="side"></div>
-    <div id="update" hidden><p id="upText"></p><div class="row"><button class="primary" id="upGo">다시 시작</button><button id="upNo">나중에</button></div></div>
+    <div id="update" hidden><p id="upText"></p><progress id="upBar" max="100" value="0" aria-label="받는 중" hidden></progress><div class="row" id="upBtns"><button class="primary" id="upGo">다시 시작</button><button id="upNo">나중에</button></div></div>
   </nav>
   <div id="stage" hidden></div>
   <div id="ctl" role="group" aria-label="통화 조작">
