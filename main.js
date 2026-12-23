@@ -320,8 +320,12 @@ function setupUpdate() {
   let up;
   try { up = require('electron-updater').autoUpdater; } catch (e) { return console.warn('업데이트 모듈 없음', e.message); }
   up.autoDownload = true; up.autoInstallOnAppQuit = true;
-  up.on('error', (e) => { console.warn('업데이트 확인 실패', e.message); if (win) win.webContents.send('update-error'); });
-  up.on('update-downloaded', (i) => { upReady = i.version; if (win) win.webContents.send('update', i.version); });
+  let next = '', pct = null; // 받는 중인 버전과 진행률. 왼쪽 아래 업데이트 칸에 보여 준다
+  const tellPct = () => { if (win) win.webContents.send('update-progress', next, pct); };
+  up.on('update-available', (i) => { next = i.version; pct ??= 0; tellPct(); });
+  up.on('download-progress', (p) => { const n = Math.max(0, Math.min(100, Math.floor(p.percent) || 0)); if (n !== pct) { pct = n; tellPct(); } });
+  up.on('error', (e) => { pct = null; console.warn('업데이트 확인 실패', e.message); if (win) win.webContents.send('update-error'); });
+  up.on('update-downloaded', (i) => { pct = null; upReady = i.version; if (win) win.webContents.send('update', i.version); });
   ipcMain.on('install', (e) => { if (fromApp(e)) { quitting = true; up.quitAndInstall(true, true); } });
   checkNow = async () => {
     if (upReady) return { state: 'ready', version: upReady };

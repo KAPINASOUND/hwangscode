@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('hwangsApp', {
   onMute: (fn) => ipcRenderer.on('mute', () => fn()),
   autostart: (on) => ipcRenderer.send('autostart', on),
   onUpdate: (fn) => ipcRenderer.on('update', (_e, v) => fn(v)),
+  onUpdateProgress: (fn) => ipcRenderer.on('update-progress', (_e, v, n) => fn(v, n)),
   version: ipcRenderer.sendSync('version'),
   checkUpdate: () => ipcRenderer.invoke('check-update'),
   onUpdateError: (fn) => ipcRenderer.on('update-error', () => fn()),
