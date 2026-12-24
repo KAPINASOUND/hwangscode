@@ -334,6 +334,7 @@ function closePops() { if (pops) { const w = pops.win; pops = null; try { w.clos
    새 기능을 올릴 때 맨 위에 [버전, [항목...]] 을 하나 더한다. 버전은 1.1.(Actions 번호) 이다. 사진은 public 폴더의 news-*.png
    업데이트하고 처음 들어오면 마지막으로 본 버전(P.news)보다 새로운 것만 펼쳐 보이고, 나머지는 "이전 업데이트 보기" 안에 접어 둔다 */
 const NEWS = [
+  ['1.1.21', [['vol', '친구 목소리는 300%까지', '목소리가 작은 친구는 이름 아래 막대를 더 올려 주세요. 눈금이 100%이고, 지나갈 때 한 번 걸려요.', 'news-loud.png'], ['door', '새로워진 닫기 창', 'X를 누르면 나오는 창이 새 디자인에 맞게 바뀌었어요. 최소화하면 통화와 채팅 알림은 계속돼요.', 'news-quit.png']]],
   ['1.1.20', [['split', '통화는 왼쪽, 채팅은 오른쪽', '음성방과 채팅방이 색으로 나뉘어요. 화면 공유, 설정, 통화 나가기 버튼도 왼쪽 아래로 모았어요.', 'news-area.png'],['bell', '업데이트도 왼쪽 위 알림으로', '게임 중에도 새 버전이 나온 것, 받는 중, 업데이트 완료가 차례로 떠요. 업데이트 완료를 누르면 바로 새 버전으로 다시 시작해요.', 'news-alerts.png'], ['chat', '채팅 알림을 누르면 황스코드로', '게임 중에 뜬 친구 채팅 알림을 누르면 황스코드 창이 바로 떠요.']]],
   ['1.1.19', [['down', '새 버전 받는 중을 눈으로', '새 버전 공지가 뜨면 왼쪽 아래에 몇 퍼센트까지 받았는지 나와요. 다 받으면 다시 시작과 나중에 버튼으로 바뀌어요.', 'news-down.png']]],
   ['1.1.18', [['list', '새로워진 것만 먼저', '업데이트하면 지난번에 쓰던 버전보다 새로워진 것만 나와요. 예전 소식은 맨 아래 이전 업데이트 보기에서 버전을 누르면 펼쳐져요.', 'news-past.png']]],
@@ -551,7 +552,7 @@ function applyAudio(p) {
     if (!p.boost) {
       const c = outCtx(), src = c.createMediaStreamSource(p.audio.srcObject), gain = c.createGain(), lim = c.createDynamicsCompressor(), trim = c.createGain();
       lim.threshold.value = -1.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.12;
-      trim.gain.value = 1 / 1.104; // 압축기가 저절로 키우는 만큼 되돌려, 200%가 정말 2배가 되게 한다
+      trim.gain.value = 1 / 1.104; // 압축기가 저절로 키우는 만큼 되돌려, 200%가 정말 2배, 300%가 3배가 되게 한다
       src.connect(gain).connect(lim).connect(trim).connect(c.destination); p.boost = { src, gain, lim, trim };
     }
     p.boost.gain.gain.value = deaf ? 0 : v;
@@ -562,9 +563,9 @@ function applyAudio(p) {
   if (p.audio.setSinkId) p.audio.setSinkId(P.out).catch(() => {});
 }
 function unboost(p) { if (p.boost) { p.boost.src.disconnect(); p.boost.gain.disconnect(); p.boost.lim.disconnect(); p.boost.trim.disconnect(); p.boost = null; } }
-/* 볼륨 막대: 0~200%. 가운데 눈금이 100% 이고, 끌고 지나갈 때 거기서 한 번 걸린다. 키보드로는 1씩 움직인다 */
-const VOL_MAX = 200;
-const volOf = (store, id) => Math.min(VOL_MAX, store[id] ?? 100);
+/* 볼륨 막대: 친구 목소리는 0~300%, 공유 소리는 0~200%. 눈금이 100% 이고, 끌고 지나갈 때 거기서 한 번 걸린다. 키보드로는 1씩 움직인다 */
+const volMax = (store) => (store === P.vols ? 300 : 200);
+const volOf = (store, id) => Math.min(volMax(store), store[id] ?? 100);
 let dragged = null; // 지금 끌고 있는 막대
 function notch(r) {
   r.addEventListener('pointerdown', () => {
@@ -927,7 +928,7 @@ function pipVolume(d, s) { // 마우스를 올리면 오른쪽에 뜨는 X(PIP�
   const u = userOf(s), id = u ? u.uid : '', box = d.createElement('div'), r = d.createElement('input'), n = d.createElement('span'), rail = d.createElement('div'), tick = d.createElement('div');
   box.className = 'vol';
   Object.assign(box.style, { position: 'fixed', right: '14px', top: '46px', bottom: '8px', margin: 'auto 0', height: 'min(190px, calc(100vh - 54px))', width: '40px', boxSizing: 'border-box', padding: '10px 0 7px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', borderRadius: '10px', background: '#07110ed9', opacity: 0, pointerEvents: 'none', transition: 'opacity .15s', cursor: 'default' });
-  Object.assign(r, { type: 'range', min: 0, max: VOL_MAX, ariaLabel: '볼륨' }); notch(r);
+  Object.assign(r, { type: 'range', min: 0, max: volMax(P.svols), ariaLabel: '볼륨' }); notch(r);
   Object.assign(rail.style, { position: 'relative', flex: 1, minHeight: 0, width: '26px' });
   Object.assign(tick.style, { position: 'absolute', left: 0, right: 0, top: 'calc(50% - 1px)', height: '2px', borderRadius: '1px', background: '#edf4f1' });
   Object.assign(r.style, { position: 'absolute', left: '4px', top: 0, writingMode: 'vertical-lr', direction: 'rtl', width: '18px', height: '100%', margin: 0, accentColor: '#6ff0c8', cursor: 'pointer' });
@@ -1220,14 +1221,14 @@ async function invite() {
   try { await navigator.clipboard.writeText(base); toast('링크 주소를 복사했습니다. 비밀번호 4자리는 따로 알려 주세요.', 5000); } catch { toast('복사하지 못했습니다'); }
 }
 function volume(store, u, label) {
-  const r = el('input', { type: 'range', min: 0, max: VOL_MAX, ariaLabel: `${u.name} ${label}` }); notch(r);
+  const r = el('input', { type: 'range', min: 0, max: volMax(store), ariaLabel: `${u.name} ${label}` }); notch(r);
   r.value = volOf(store, u.uid);
   const pct = el('span', { className: 'pct', textContent: r.value + '%' });
   r.oninput = () => {
     store[u.uid] = Number(r.value); pct.textContent = r.value + '%';
     save(); applyAllAudio();
   };
-  return el('div', { className: 'vol' }, el('div', { className: 'rail' }, r), pct);
+  return el('div', { className: store === P.vols ? 'vol x3' : 'vol' }, el('div', { className: 'rail' }, r), pct);
 }
 let chanEdit = null;
 function chanDialog(c, kind) {

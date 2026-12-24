@@ -216,6 +216,7 @@ nav{grid-area:nav;display:flex;flex-direction:column;min-height:0;padding:16px 1
 .vol{display:flex;align-items:center;gap:8px;margin-left:34px}
 .vol .rail{position:relative;flex:1;min-width:0;height:20px}
 .vol .rail::before{content:"";position:absolute;left:calc(50% - 1px);top:0;width:2px;height:20px;border-radius:1px;background:var(--sub)}
+.vol.x3 .rail::before{left:calc((100% - 16px)/3 + 7px)}
 .vol .rail input[type=range]{position:absolute;left:0;top:1px;width:100%;height:18px;margin:0}
 .vol .pct{flex:none;width:38px;text-align:right;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums}
 .mem.off .nm,.mem.wait .nm{color:var(--sub)}
@@ -318,14 +319,13 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 .spot>button{margin-top:8px;width:100%;background:var(--up)}
 kbd{font:inherit;font-size:13px;color:var(--text);background:var(--up2);border-radius:4px;padding:2px 7px}
 dialog::backdrop{background:#000c}
-#dQuit{width:min(440px,94vw);background:var(--mint);color:var(--ink);border:0;padding:30px 28px 26px;overflow:hidden}
-#dQuit h2{font-size:32px;margin-bottom:24px}
-#dQuit .row{margin:0}
-#dQuit button{flex:1;min-height:48px;font-weight:700;background:none;border:2px solid var(--ink)}
-#dQuit button:hover{background:#07110e1f}
-#dQuit #qHide{background:var(--ink);color:var(--mint)}
-#dQuit #qHide:hover{background:#1C2B27}
-#dQuit :focus-visible{outline-color:var(--ink)}
+#dQuit{width:min(440px,94vw);overflow:hidden}
+#dQuit h2{font-size:30px}
+#dQuit p{margin:8px 0 24px;color:var(--sub)}
+#dQuit .row{margin:0;flex-wrap:nowrap}
+#dQuit button{min-height:48px;padding:0 20px;font-weight:700}
+#dQuit #qHide,#dQuit #qQuit{flex:1 1 0}
+#dQuit #qQuit{color:var(--red)}
 #dChan{width:400px}
 #dChan h2{margin-bottom:14px}
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
